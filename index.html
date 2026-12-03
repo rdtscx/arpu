@@ -535,8 +535,6 @@
   <div class="raw-src" id="rawSrc">来源：—</div>
   <div class="raw-act" id="rawAct" style="display:none">
     <button type="button" class="raw-copy" id="rawCopyBtn">复制原始数据</button>
-    <button type="button" class="raw-paste" id="rawPasteBtn">粘贴并解析</button>
-    <span class="raw-tip" id="rawTip"></span>
   </div>
   <textarea class="raw-paste-box" id="rawPasteBox" spellcheck="false" placeholder="或直接在此粘贴接口返回内容"></textarea>
   <div class="raw-bd" id="rawBody"><div class="raw-text">查询后显示本次接口返回</div></div>
@@ -1213,10 +1211,8 @@
 
   var rawAct = document.getElementById('rawAct');
   var rawPasteBox = document.getElementById('rawPasteBox');
-  var rawPasteBtn = document.getElementById('rawPasteBtn');
   var rawCopyBtn = document.getElementById('rawCopyBtn');
   var topPasteBtn = document.getElementById('topPasteBtn');
-  var rawTip = document.getElementById('rawTip');
   var lastRawText = '';
 
   // 转发地址写在仓库根的 current.json（服务器隧道换址时自动更新）
@@ -1253,7 +1249,6 @@
 
   function showPasteBox(msg){
     rawPasteBox.style.display = 'block';
-    if(msg) rawTip.textContent = msg;
     try{ rawPasteBox.focus(); }catch(e){}
   }
 
@@ -1297,7 +1292,6 @@
       rawPasteBox.value = '';
       rawPasteBox.style.display = 'none';
       rawAct.style.display = 'flex';
-      rawTip.textContent = '已导入，浮窗为接口直连原始数据';
       showDirectFrame(num);
       render(data, num);
       emptyCard.classList.remove('show');
@@ -1310,7 +1304,6 @@
     if(data && data.empty){
       lastRawText = txt;
       rawAct.style.display = 'flex';
-      rawTip.textContent = '接口无记录，浮窗为直连原始数据';
       showDirectFrame(num);
       showEmpty();
       document.getElementById('r-phone').textContent = num;
@@ -1330,7 +1323,6 @@
     if(!force && hit && (Date.now() - hit.ts) < CACHE_TTL){
       restoreBtn();
       lastRawText = hit.txt;
-      rawTip.textContent = '接口原始数据在浮窗内，可复制';
       rawAct.style.display = 'flex';
       rawPasteBox.style.display = 'none';
       showDirectFrame(num);
@@ -1343,7 +1335,6 @@
     }
 
     lastRawText = '';
-    rawTip.textContent = '接口原始数据在浮窗内，可复制';
     btn.disabled = true;
     btn.classList.add('loading');
     btnTxt.textContent = '查询中';
@@ -1362,7 +1353,6 @@
       cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '自建转发' };
       saveCache();
       rawAct.style.display = 'flex';
-      rawTip.textContent = '已自动映射，浮窗为接口直连原始数据，可复制';
       rawPasteBox.style.display = 'none';
       render(data, num);
       emptyCard.classList.remove('show');
@@ -1376,7 +1366,6 @@
       settled = true; stopTimer();
       lastRawText = txt;
       rawAct.style.display = 'flex';
-      rawTip.textContent = '接口无记录，浮窗为直连原始数据';
       showEmpty();
       restoreBtn();
       inputState.className = 'state err'; inputState.textContent = '无记录';
@@ -1392,7 +1381,6 @@
       rawPasteBox.value = '';
       rawPasteBox.style.display = 'none';
       lastRawText = '';
-      rawTip.textContent = '自动取数失败，可复制浮窗内容后粘贴解析';
       if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
       toast('自动查询失败（' + (reason || '网络异常') + '），可粘贴浮窗内容解析');
     }
@@ -1494,18 +1482,6 @@
   });
   document.addEventListener('keydown', function(e){
     if(e.key === 'Escape' && parseModal.style.display === 'flex'){ closeParseModal(); }
-  });
-  rawPasteBtn.addEventListener('click', function(){
-    if(navigator.clipboard && navigator.clipboard.readText){
-      navigator.clipboard.readText().then(function(t){
-        if(t && t.trim()){ importParse(t); }
-        else { showPasteBox('剪贴板为空：请在下方粘贴'); }
-      }).catch(function(){
-        showPasteBox('无法读取剪贴板，请在下方粘贴');
-      });
-    } else {
-      showPasteBox('请在下方粘贴接口返回内容');
-    }
   });
   rawPasteBox.addEventListener('paste', function(){ setTimeout(function(){ importParse(rawPasteBox.value); }, 0); });
 
