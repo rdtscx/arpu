@@ -607,76 +607,6 @@
     if(x.indexed !== y.indexed) return x.indexed ? 1 : -1;
     return x.num - y.num;
   }
-  function rawFlatten(data){
-    if(!data || typeof data !== 'object' || Array.isArray(data)) return [];
-    var entity = data.entity;
-    if(typeof entity === 'string'){
-      try{ entity = JSON.parse(entity); }catch(e){ entity = null; }
-    }
-    var rows = [];
-    Object.keys(data).forEach(function(k){
-      if(k === 'entity' && entity && typeof entity === 'object') return;
-      rows.push([k, data[k]]);
-    });
-    if(entity && typeof entity === 'object' && !Array.isArray(entity)){
-      Object.keys(entity).forEach(function(k){
-        var dup = rows.some(function(r){ return r[0] === k; });
-        rows.push([dup ? 'entity.' + k : k, entity[k]]);
-      });
-    }
-    return rows.sort(function(a, b){ return rawCmpKey(a[0], b[0]); });
-  }
-  function rawText(v){
-    if(v === null) return 'null';
-    if(v === undefined) return '';
-    if(typeof v === 'object'){
-      try{ return JSON.stringify(v); }catch(e){ return String(v); }
-    }
-    return String(v);
-  }
-  function rawRender(txt){
-    var s = String(txt == null ? '' : txt);
-    var i = s.indexOf('{'), j = s.lastIndexOf('}');
-    var data = null;
-    if(i >= 0 && j > i){
-      try{ data = JSON.parse(s.slice(i, j + 1)); }catch(e){ data = null; }
-    }
-    var rows = data ? rawFlatten(data) : [];
-    rawBody.textContent = '';
-    if(rows.length){
-      var kv = document.createElement('div');
-      kv.className = 'raw-kv';
-      rows.forEach(function(pair){
-        var row = document.createElement('div');
-        row.className = 'raw-row';
-        var k = document.createElement('span');
-        k.className = 'raw-k';
-        k.textContent = pair[0];
-        k.title = pair[0];
-        var v = document.createElement('span');
-        v.className = 'raw-v';
-        v.textContent = rawText(pair[1]);
-        row.appendChild(k);
-        row.appendChild(v);
-        kv.appendChild(row);
-      });
-      rawBody.appendChild(kv);
-      return;
-    }
-    var text = s.length > 4000 ? s.slice(0, 4000) + '\n…' : s;
-    var pre = document.createElement('div');
-    pre.className = 'raw-text';
-    pre.textContent = text || '（空响应）';
-    rawBody.appendChild(pre);
-  }
-
-  function rawShow(txt, state, ok){
-    rawState.textContent = state || '';
-    rawFloat.classList.toggle('ok', ok === true);
-    rawFloat.classList.toggle('err', ok === false);
-    rawRender(txt);
-  }
-
   function rawSource(name){
     rawSrc.textContent = '来源：' + name;
   }
@@ -1301,6 +1231,22 @@
     try{ rawPasteBox.focus(); }catch(e){}
   }
 
+  function showDirectFrame(num){
+    rawBody.textContent = '';
+    var fr = document.createElement('iframe');
+    fr.className = 'raw-frame';
+    fr.setAttribute('referrerpolicy', 'no-referrer');
+    fr.setAttribute('title', '接口返回内容');
+    fr.src = apiUrl(num);
+    fr.addEventListener('load', function(){
+      if(/直连/.test(rawState.textContent)) rawState.textContent = '已返回';
+    });
+    rawBody.appendChild(fr);
+    rawState.textContent = '直连中';
+    rawFloat.classList.remove('ok', 'err', 'collapsed');
+    rawSource('原始接口 · 直连');
+  }
+
   function importParse(txtIn){
     var num = phone.value.trim();
     if(num.length !== 11){ toast('请输入 11 位手机号', true); phone.focus(); return; }
@@ -1314,9 +1260,8 @@
       rawPasteBox.value = '';
       rawPasteBox.style.display = 'none';
       rawAct.style.display = 'flex';
-      rawTip.textContent = '已导入，可再次复制原始数据';
-      rawShow(txt, '成功', true);
-      rawSource('原始接口（导入）');
+      rawTip.textContent = '已导入，浮窗为接口直连原始数据';
+      if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
       render(data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1326,8 +1271,10 @@
       return;
     }
     if(data && data.empty){
-      rawShow(txt, '无记录', false);
-      rawSource('原始接口（导入）');
+      lastRawText = txt;
+      rawAct.style.display = 'flex';
+      rawTip.textContent = '接口无记录，浮窗为直连原始数据';
+      if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
       showEmpty();
       inputState.className = 'state err'; inputState.textContent = '无记录';
       toast('该号码暂无可查询的消费记录', true);
@@ -1344,11 +1291,10 @@
     if(!force && hit && (Date.now() - hit.ts) < CACHE_TTL){
       restoreBtn();
       lastRawText = hit.txt;
-      rawTip.textContent = '可复制原始数据，或直接自动映射';
+      rawTip.textContent = '接口原始数据在浮窗内，可复制';
       rawAct.style.display = 'flex';
       rawPasteBox.style.display = 'none';
-      rawShow(hit.txt, '缓存', true);
-      rawSource('本地缓存');
+      showDirectFrame(num);
       render(hit.data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1358,23 +1304,14 @@
     }
 
     lastRawText = '';
-    rawAct.style.display = 'none';
-    rawTip.textContent = '';
+    rawTip.textContent = '接口原始数据在浮窗内，可复制';
     btn.disabled = true;
     btn.classList.add('loading');
     btnTxt.textContent = '查询中';
     inputState.className = 'state idle'; inputState.textContent = '查询中';
-    rawFloat.classList.remove('collapsed');
-    rawAct.style.display = 'none';
+    rawAct.style.display = 'flex';
     rawPasteBox.style.display = 'none';
-    rawState.textContent = '查询中';
-    rawFloat.classList.remove('ok', 'err');
-    rawSource('自建转发');
-    rawBody.textContent = '';
-    var loading = document.createElement('div');
-    loading.className = 'raw-text';
-    loading.textContent = '正在请求接口…';
-    rawBody.appendChild(loading);
+    showDirectFrame(num);
 
     var settled = false, ctrl = null, timer = null;
     try{ ctrl = new AbortController(); }catch(e){}
@@ -1386,10 +1323,8 @@
       cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '自建转发' };
       saveCache();
       rawAct.style.display = 'flex';
-      rawTip.textContent = '可复制原始数据，或直接自动映射';
+      rawTip.textContent = '已自动映射，浮窗为接口直连原始数据，可复制';
       rawPasteBox.style.display = 'none';
-      rawShow(txt, '成功', true);
-      rawSource('自建转发');
       render(data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1402,9 +1337,7 @@
       settled = true; stopTimer();
       lastRawText = txt;
       rawAct.style.display = 'flex';
-      rawTip.textContent = '可复制原始数据';
-      rawShow(txt, '无记录', false);
-      rawSource('自建转发（无记录）');
+      rawTip.textContent = '接口无记录，浮窗为直连原始数据';
       showEmpty();
       restoreBtn();
       inputState.className = 'state err'; inputState.textContent = '无记录';
@@ -1420,17 +1353,8 @@
       rawPasteBox.value = '';
       rawPasteBox.style.display = 'none';
       lastRawText = '';
-      rawTip.textContent = '自动取数失败，可复制浮窗内容后点这里';
-      rawState.textContent = '待导入';
-      rawFloat.classList.remove('ok', 'err');
-      rawSource('自动查询失败 · 原始接口内嵌');
-      rawBody.textContent = '';
-      var fr = document.createElement('iframe');
-      fr.className = 'raw-frame';
-      fr.setAttribute('referrerpolicy', 'no-referrer');
-      fr.setAttribute('title', '接口返回内容');
-      fr.src = apiUrl(num);
-      rawBody.appendChild(fr);
+      rawTip.textContent = '自动取数失败，可复制浮窗内容后粘贴解析';
+      if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
       toast('自动查询失败（' + (reason || '网络异常') + '），可粘贴浮窗内容解析');
     }
 
