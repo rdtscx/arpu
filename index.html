@@ -1166,6 +1166,83 @@
     return { arpu: vals, avg_3: avg3, avg_6: avg6 };
   }
 
+  var CONFIG_URL = 'current.json';
+  var API_URL = 'https://api.github.com/repos/rdtscx/arpu/contents/current.json?ref=main';
+  var LAST_KEY = 'arpu_proxy_last';
+
+  function normProxy(v){ return (typeof v === 'string' && /^https:\/\//i.test(v)) ? v.replace(/\/+$/, '') : ''; }
+  function lastProxy(){ try{ return normProxy(localStorage.getItem(LAST_KEY) || ''); }catch(e){ return ''; } }
+  function rememberProxy(u){ try{ if(u) localStorage.setItem(LAST_KEY, u); }catch(e){} }
+
+  function fetchWithTimeout(url, ms, headers){
+    var ctrl = null, timer = null;
+    try{ ctrl = new AbortController(); }catch(e){}
+    var opts = { cache: 'no-store' };
+    if(ctrl) opts.signal = ctrl.signal;
+    if(headers) opts.headers = headers;
+    var req = fetch(url, opts);
+    return new Promise(function(res, rej){
+      timer = setTimeout(function(){
+        try{ if(ctrl) ctrl.abort(); }catch(e){}
+        rej(new Error('timeout'));
+      }, ms);
+      req.then(function(r){
+        return r.text().then(function(t){ return { ok: r.ok, status: r.status, text: t }; });
+      }).then(function(v){
+        clearTimeout(timer);
+        if(v.ok) res(v); else rej(new Error('HTTP ' + v.status));
+      }).catch(function(e){
+        clearTimeout(timer); rej(e);
+      });
+    });
+  }
+
+  function fetchPagesConfig(){
+    return fetchWithTimeout(CONFIG_URL + '?_t=' + Date.now(), 2500)
+      .then(function(r){ return normProxy(JSON.parse(r.text).proxy); })
+      .catch(function(){ return ''; });
+  }
+  function fetchApiConfig(){
+    return fetchWithTimeout(API_URL + '&_=' + Date.now(), 4000, { 'Accept': 'application/vnd.github+json' })
+      .then(function(r){
+        var j = JSON.parse(r.text);
+        var b64 = (j && typeof j.content === 'string') ? j.content.replace(/\s+/g, '') : '';
+        return b64 ? normProxy(JSON.parse(atob(b64)).proxy) : '';
+      })
+      .catch(function(){ return ''; });
+  }
+  function loadConfig(){
+    return fetchApiConfig().then(function(u){ return u || fetchPagesConfig(); }).then(function(u){
+      var list = [], last = lastProxy();
+      if(last) list.push(last);
+      if(u && list.indexOf(u) < 0) list.push(u);
+      return list;
+    });
+  }
+  function pingProxy(base){
+    return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'ping=1', 3000)
+      .then(function(r){ var j = JSON.parse(r.text); return !!(j && j.ok); })
+      .catch(function(){ return false; });
+  }
+  function proxyQuery(num){
+    return loadConfig().then(function(bases){
+      function next(i){
+        if(i >= bases.length) return Promise.reject(new Error('no proxy'));
+        var base = bases[i];
+        return pingProxy(base).then(function(ok){
+          if(!ok) throw new Error('proxy down');
+          return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num), 18000);
+        }).then(function(r){
+          var data = parseNative(r.text);
+          if(!(data && (data.arpu || data.empty))) throw new Error('parse failed');
+          rememberProxy(base);
+          return { txt: r.text, data: data };
+        }).catch(function(){ return next(i + 1); });
+      }
+      return next(0);
+    });
+  }
+
   function apiUrl(n){
     return 'https://ysmapp.bj.10086.cn/app/channel-web/busiCore/customerValidateAndConsumption.action'
       + '?submitPhoneNO=' + encodeURIComponent(n)
@@ -1176,6 +1253,38 @@
   var rawPasteBox = document.getElementById('rawPasteBox');
   var rawPasteBtn = document.getElementById('rawPasteBtn');
   var rawTip = document.getElementById('rawTip');
+
+  // 转发地址写在仓库根的 current.json（服务器隧道换址时自动更新）
+  var PROXY_URL = '', cfgP = null;
+  function normBase(u){
+    return (typeof u === 'string' && /^https:\/\//i.test(u)) ? u.replace(/\/+$/, '') : '';
+  }
+  function loadProxyUrl(){
+    if(PROXY_URL) return Promise.resolve(PROXY_URL);
+    if(cfgP) return cfgP;
+    cfgP = fetch('https://api.github.com/repos/rdtscx/arpu/contents/current.json?ref=main', {
+      cache: 'no-store', headers: { 'Accept': 'application/vnd.github+json' }
+    })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        var b64 = (j && typeof j.content === 'string') ? j.content.replace(/\s+/g, '') : '';
+        if(!b64) throw new Error('no config');
+        var u = normBase(JSON.parse(atob(b64)).proxy);
+        if(!u) throw new Error('bad proxy');
+        PROXY_URL = u; return u;
+      })
+      .catch(function(){
+        return fetch('current.json?_=' + Date.now(), { cache: 'no-store' })
+          .then(function(r){ return r.ok ? r.json() : null; })
+          .then(function(j){
+            var u = normBase(j && j.proxy);
+            if(!u) throw new Error('bad proxy');
+            PROXY_URL = u; return u;
+          });
+      })
+      .catch(function(){ cfgP = null; return ''; });
+    return cfgP;
+  }
 
   function showPasteBox(msg){
     rawPasteBox.style.display = 'block';
@@ -1219,6 +1328,7 @@
   function query(force){
     var num = phone.value.trim();
     if(num.length !== 11){ toast('请输入 11 位手机号', true); phone.focus(); return; }
+    var mySeq = ++reqSeq;
     var hit = cache[phoneKey(num)];
     if(!force && hit && (Date.now() - hit.ts) < CACHE_TTL){
       restoreBtn();
@@ -1233,24 +1343,101 @@
       inputState.className = 'state ok'; inputState.textContent = '查询成功';
       return;
     }
-    restoreBtn();
+
+    btn.disabled = true;
+    btn.classList.add('loading');
+    btnTxt.textContent = '查询中';
+    inputState.className = 'state idle'; inputState.textContent = '查询中';
     rawFloat.classList.remove('collapsed');
-    rawAct.style.display = 'flex';
-    rawPasteBox.value = '';
+    rawAct.style.display = 'none';
     rawPasteBox.style.display = 'none';
-    rawTip.textContent = '复制浮窗内的返回内容后点这里';
-    rawState.textContent = '待导入';
+    rawState.textContent = '查询中';
     rawFloat.classList.remove('ok', 'err');
-    rawSource('原始接口 · 浏览器内嵌');
+    rawSource('自建转发');
     rawBody.textContent = '';
-    var fr = document.createElement('iframe');
-    fr.className = 'raw-frame';
-    fr.setAttribute('referrerpolicy', 'no-referrer');
-    fr.setAttribute('title', '接口返回内容');
-    fr.src = apiUrl(num);
-    rawBody.appendChild(fr);
-    inputState.className = 'state idle'; inputState.textContent = '待导入';
-    toast('返回内容已在左下角浮窗，复制后点「粘贴并解析」');
+    var loading = document.createElement('div');
+    loading.className = 'raw-text';
+    loading.textContent = '正在请求接口…';
+    rawBody.appendChild(loading);
+
+    var settled = false, ctrl = null, timer = null;
+    try{ ctrl = new AbortController(); }catch(e){}
+    function stopTimer(){ if(timer){ clearTimeout(timer); timer = null; } }
+    function finishSuccess(txt, data){
+      if(settled || mySeq !== reqSeq) return;
+      settled = true; stopTimer();
+      cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '自建转发' };
+      saveCache();
+      rawAct.style.display = 'none';
+      rawPasteBox.style.display = 'none';
+      rawShow(txt, '成功', true);
+      rawSource('自建转发');
+      render(data, num);
+      emptyCard.classList.remove('show');
+      dataArea.style.display = 'block';
+      resultArea.classList.add('show');
+      restoreBtn();
+      inputState.className = 'state ok'; inputState.textContent = '查询成功';
+    }
+    function finishEmpty(txt){
+      if(settled || mySeq !== reqSeq) return;
+      settled = true; stopTimer();
+      rawShow(txt, '无记录', false);
+      rawSource('自建转发（无记录）');
+      showEmpty();
+      restoreBtn();
+      inputState.className = 'state err'; inputState.textContent = '无记录';
+      toast('该号码暂无可查询的消费记录', true);
+    }
+    function fallback(reason){
+      if(settled || mySeq !== reqSeq) return;
+      settled = true; stopTimer();
+      restoreBtn();
+      btn.disabled = false;
+      inputState.className = 'state idle'; inputState.textContent = '待导入';
+      rawAct.style.display = 'flex';
+      rawPasteBox.value = '';
+      rawPasteBox.style.display = 'none';
+      rawTip.textContent = '自动取数失败，可复制浮窗内容后点这里';
+      rawState.textContent = '待导入';
+      rawFloat.classList.remove('ok', 'err');
+      rawSource('自动查询失败 · 原始接口内嵌');
+      rawBody.textContent = '';
+      var fr = document.createElement('iframe');
+      fr.className = 'raw-frame';
+      fr.setAttribute('referrerpolicy', 'no-referrer');
+      fr.setAttribute('title', '接口返回内容');
+      fr.src = apiUrl(num);
+      rawBody.appendChild(fr);
+      toast('自动查询失败（' + (reason || '网络异常') + '），可粘贴浮窗内容解析');
+    }
+
+    if(ctrl){
+      timer = setTimeout(function(){
+        try{ ctrl.abort(); }catch(e){}
+        fallback('请求超时');
+      }, 15000);
+    }
+
+    loadProxyUrl().then(function(base){
+      if(settled || mySeq !== reqSeq) return;
+      if(!base){ fallback('未取到转发地址'); return; }
+      var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
+      var opts = { cache: 'no-store' };
+      if(ctrl) opts.signal = ctrl.signal;
+      return fetch(url, opts).then(function(r){
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      }).then(function(txt){
+        if(settled || mySeq !== reqSeq) return;
+        var data = parseNative(txt);
+        if(data && data.arpu){ finishSuccess(txt, data); return; }
+        if(data && data.empty){ finishEmpty(txt); return; }
+        throw new Error('返回内容无法解析');
+      }).catch(function(err){
+        fallback((err && err.message) || '网络异常');
+      });
+    });
   }
 
   function showEmpty(){
