@@ -270,6 +270,17 @@
   @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
   /* ===== toast ===== */
+  .modal{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:18px}
+  .modal-mask{position:absolute;inset:0;background:rgba(15,26,48,.42);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+  .modal-panel{position:relative;width:min(440px,100%);max-height:82vh;display:flex;flex-direction:column;background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(15,30,60,.28);overflow:hidden}
+  .modal-hd{padding:16px 18px 6px;font-size:15px;font-weight:650;color:var(--ink)}
+  .modal-bd{padding:6px 16px 4px}
+  .modal-bd textarea{width:100%;box-sizing:border-box;height:190px;padding:11px 12px;border:1px solid #d7dced;border-radius:10px;background:#fbfcff;color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;resize:vertical}
+  .modal-ft{display:flex;gap:10px;justify-content:flex-end;padding:10px 16px 16px}
+  .modal-btn{height:40px;padding:0 18px;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer}
+  .modal-btn.ghost{border:1px solid #d7dced;background:#fff;color:var(--ink-2)}
+  .modal-btn.primary{border:1px solid var(--accent);background:var(--accent);color:#fff}
+  .modal-btn:active{opacity:.86}
   .toast{
     position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(8px);
     background:#1b2a4a;color:#fff;padding:11px 18px;border-radius:12px;font-size:14px;
@@ -373,7 +384,7 @@
       <h1>话费查询</h1>
       <div class="sub">ARPU 消费记录</div>
     </div>
-    <button type="button" class="top-paste" id="topPasteBtn">粘贴并解析</button>
+    <button type="button" class="top-paste" id="topPasteBtn">解析</button>
   </div>
 </div>
 
@@ -532,6 +543,20 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<div class="modal" id="parseModal" style="display:none">
+  <div class="modal-mask" id="parseMask"></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-label="解析接口数据">
+    <div class="modal-hd">解析接口数据</div>
+    <div class="modal-bd">
+      <textarea id="parseInput" spellcheck="false" placeholder='粘贴接口返回的完整内容，需包含手机号与消费数据，例如 {"errorCode":"success","entity":"{...}"}'></textarea>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="modal-btn ghost" id="parseCancel">取消</button>
+      <button type="button" class="modal-btn primary" id="parseOk">确认解析</button>
+    </div>
+  </div>
+</div>
 
 <script>
 (function(){
@@ -1257,12 +1282,12 @@
 
   function importParse(txtIn){
     var txt = (txtIn !== undefined && txtIn !== null ? String(txtIn) : (rawPasteBox.value || '')).trim();
-    if(!txt){ toast('请先粘贴接口返回内容', true); showPasteBox(); return; }
+    if(!txt){ toast('请先粘贴接口返回内容', true); showPasteBox(); return false; }
     var data = parseNative(txt);
     var num = (data && data.phone) || phone.value.trim();
     if(!/^1\d{10}$/.test(num)){
       toast('返回内容里没有识别到手机号，请粘贴完整返回数据', true);
-      return;
+      return false;
     }
     setPhoneNum(num);
     if(data && data.arpu){
@@ -1280,7 +1305,7 @@
       resultArea.classList.add('show');
       inputState.className = 'state ok'; inputState.textContent = '查询成功';
       toast('已解析并填入');
-      return;
+      return true;
     }
     if(data && data.empty){
       lastRawText = txt;
@@ -1291,9 +1316,10 @@
       document.getElementById('r-phone').textContent = num;
       inputState.className = 'state err'; inputState.textContent = '无记录';
       toast('该号码暂无可查询的消费记录', true);
-      return;
+      return true;
     }
     toast('无法解析，请粘贴完整的接口返回内容', true);
+    return false;
   }
 
   function query(force){
@@ -1452,20 +1478,22 @@
       fallbackCopy(lastRawText);
     }
   });
-  topPasteBtn.addEventListener('click', function(){
-    rawFloat.classList.remove('collapsed');
-    if(navigator.clipboard && navigator.clipboard.readText){
-      navigator.clipboard.readText().then(function(t){
-        if(t && t.trim()){ importParse(t); }
-        else { toast('剪贴板为空，请在浮窗内粘贴', true); showPasteBox('剪贴板为空，请在此粘贴'); }
-      }).catch(function(){
-        toast('无法读取剪贴板，请在浮窗内粘贴', true);
-        showPasteBox('请在下方粘贴接口返回内容');
-      });
-    } else {
-      toast('无法读取剪贴板，请在浮窗内粘贴', true);
-      showPasteBox('请在下方粘贴接口返回内容');
-    }
+  var parseModal = document.getElementById('parseModal');
+  var parseInput = document.getElementById('parseInput');
+  function openParseModal(){
+    parseModal.style.display = 'flex';
+    parseInput.value = '';
+    try{ parseInput.focus(); }catch(e){}
+  }
+  function closeParseModal(){ parseModal.style.display = 'none'; }
+  topPasteBtn.addEventListener('click', openParseModal);
+  document.getElementById('parseCancel').addEventListener('click', closeParseModal);
+  document.getElementById('parseMask').addEventListener('click', closeParseModal);
+  document.getElementById('parseOk').addEventListener('click', function(){
+    if(importParse(parseInput.value)){ closeParseModal(); }
+  });
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape' && parseModal.style.display === 'flex'){ closeParseModal(); }
   });
   rawPasteBtn.addEventListener('click', function(){
     if(navigator.clipboard && navigator.clipboard.readText){
