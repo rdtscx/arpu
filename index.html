@@ -59,6 +59,8 @@
   .appbar .ttl{flex:1;min-width:0}
   .appbar h1{font-size:16px;font-weight:650;letter-spacing:.3px}
   .appbar .sub{font-size:12px;color:var(--muted);margin-top:1px}
+  .appbar .top-paste{flex:none;height:32px;padding:0 12px;border-radius:9px;border:1px solid rgba(47,107,255,.42);background:#fff;color:var(--accent);font-size:12.5px;font-weight:600;cursor:pointer}
+  .appbar .top-paste:active{background:#eef3ff}
   
   
   .main{max-width:760px;margin:0 auto;padding:18px 16px 40px}
@@ -338,6 +340,8 @@
   }
   .raw-float .raw-act{display:flex;align-items:center;gap:8px;flex:none;padding:7px 10px 2px}
   .raw-float .raw-paste{flex:none;height:28px;padding:0 12px;border-radius:8px;border:1px solid #2f6bff;background:#2f6bff;color:#fff;font-size:11.5px;font-weight:600;cursor:pointer}
+  .raw-float .raw-copy{flex:none;height:28px;padding:0 10px;border-radius:8px;border:1px solid rgba(47,107,255,.42);background:#fff;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer}
+  .raw-float .raw-copy:active{background:#eef3ff}
   .raw-float .raw-paste:active{opacity:.82}
   .raw-float .raw-tip{font-size:10px;line-height:1.3;color:var(--muted)}
   .raw-float .raw-paste-box{display:none;flex:none;margin:2px 9px 4px;height:64px;padding:6px 8px;border:1px solid rgba(47,107,255,.35);border-radius:8px;background:#fff;color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;line-height:1.4;resize:none}
@@ -369,6 +373,7 @@
       <h1>话费查询</h1>
       <div class="sub">ARPU 消费记录</div>
     </div>
+    <button type="button" class="top-paste" id="topPasteBtn">粘贴并解析</button>
   </div>
 </div>
 
@@ -518,8 +523,9 @@
   </div>
   <div class="raw-src" id="rawSrc">来源：—</div>
   <div class="raw-act" id="rawAct" style="display:none">
+    <button type="button" class="raw-copy" id="rawCopyBtn">复制原始数据</button>
     <button type="button" class="raw-paste" id="rawPasteBtn">粘贴并解析</button>
-    <span class="raw-tip" id="rawTip">复制浮窗内的返回内容后点这里</span>
+    <span class="raw-tip" id="rawTip"></span>
   </div>
   <textarea class="raw-paste-box" id="rawPasteBox" spellcheck="false" placeholder="或直接在此粘贴接口返回内容"></textarea>
   <div class="raw-bd" id="rawBody"><div class="raw-text">查询后显示本次接口返回</div></div>
@@ -1252,7 +1258,10 @@
   var rawAct = document.getElementById('rawAct');
   var rawPasteBox = document.getElementById('rawPasteBox');
   var rawPasteBtn = document.getElementById('rawPasteBtn');
+  var rawCopyBtn = document.getElementById('rawCopyBtn');
+  var topPasteBtn = document.getElementById('topPasteBtn');
   var rawTip = document.getElementById('rawTip');
+  var lastRawText = '';
 
   // 转发地址写在仓库根的 current.json（服务器隧道换址时自动更新）
   var PROXY_URL = '', cfgP = null;
@@ -1299,11 +1308,13 @@
     if(!txt){ toast('请先粘贴接口返回内容', true); showPasteBox(); return; }
     var data = parseNative(txt);
     if(data && data.arpu){
+      lastRawText = txt;
       cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '原始接口' };
       saveCache();
       rawPasteBox.value = '';
       rawPasteBox.style.display = 'none';
-      rawAct.style.display = 'none';
+      rawAct.style.display = 'flex';
+      rawTip.textContent = '已导入，可再次复制原始数据';
       rawShow(txt, '成功', true);
       rawSource('原始接口（导入）');
       render(data, num);
@@ -1332,7 +1343,9 @@
     var hit = cache[phoneKey(num)];
     if(!force && hit && (Date.now() - hit.ts) < CACHE_TTL){
       restoreBtn();
-      rawAct.style.display = 'none';
+      lastRawText = hit.txt;
+      rawTip.textContent = '可复制原始数据，或直接自动映射';
+      rawAct.style.display = 'flex';
       rawPasteBox.style.display = 'none';
       rawShow(hit.txt, '缓存', true);
       rawSource('本地缓存');
@@ -1344,6 +1357,9 @@
       return;
     }
 
+    lastRawText = '';
+    rawAct.style.display = 'none';
+    rawTip.textContent = '';
     btn.disabled = true;
     btn.classList.add('loading');
     btnTxt.textContent = '查询中';
@@ -1366,9 +1382,11 @@
     function finishSuccess(txt, data){
       if(settled || mySeq !== reqSeq) return;
       settled = true; stopTimer();
+      lastRawText = txt;
       cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '自建转发' };
       saveCache();
-      rawAct.style.display = 'none';
+      rawAct.style.display = 'flex';
+      rawTip.textContent = '可复制原始数据，或直接自动映射';
       rawPasteBox.style.display = 'none';
       rawShow(txt, '成功', true);
       rawSource('自建转发');
@@ -1382,6 +1400,9 @@
     function finishEmpty(txt){
       if(settled || mySeq !== reqSeq) return;
       settled = true; stopTimer();
+      lastRawText = txt;
+      rawAct.style.display = 'flex';
+      rawTip.textContent = '可复制原始数据';
       rawShow(txt, '无记录', false);
       rawSource('自建转发（无记录）');
       showEmpty();
@@ -1398,6 +1419,7 @@
       rawAct.style.display = 'flex';
       rawPasteBox.value = '';
       rawPasteBox.style.display = 'none';
+      lastRawText = '';
       rawTip.textContent = '自动取数失败，可复制浮窗内容后点这里';
       rawState.textContent = '待导入';
       rawFloat.classList.remove('ok', 'err');
@@ -1453,7 +1475,7 @@
     if(v.length === 11){
       inputState.className = 'state ok'; inputState.textContent = '可查询';
       
-      query();
+      query(true);
     } else {
       
       restoreBtn();
@@ -1470,6 +1492,46 @@
   btn.addEventListener('click', function(){ query(true); });
   $('rawHead').addEventListener('click', function(){ rawFloat.classList.toggle('collapsed'); });
 
+  function fallbackCopy(txt){
+    try{
+      var ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if(ok){ toast('已复制原始数据'); } else { toast('复制失败，请手动选择', true); }
+    }catch(e){ toast('复制失败，请手动选择', true); }
+  }
+  rawCopyBtn.addEventListener('click', function(){
+    if(!lastRawText){ toast('暂无原始返回数据，请先查询', true); return; }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(lastRawText).then(function(){
+        toast('已复制原始数据');
+      }).catch(function(){ fallbackCopy(lastRawText); });
+    } else {
+      fallbackCopy(lastRawText);
+    }
+  });
+  topPasteBtn.addEventListener('click', function(){
+    var num = phone.value.trim();
+    if(num.length !== 11){ toast('请先填写 11 位手机号', true); phone.focus(); return; }
+    rawFloat.classList.remove('collapsed');
+    if(navigator.clipboard && navigator.clipboard.readText){
+      navigator.clipboard.readText().then(function(t){
+        if(t && t.trim()){ importParse(t); }
+        else { toast('剪贴板为空，请在浮窗内粘贴', true); showPasteBox('剪贴板为空，请在此粘贴'); }
+      }).catch(function(){
+        toast('无法读取剪贴板，请在浮窗内粘贴', true);
+        showPasteBox('请在下方粘贴接口返回内容');
+      });
+    } else {
+      toast('无法读取剪贴板，请在浮窗内粘贴', true);
+      showPasteBox('请在下方粘贴接口返回内容');
+    }
+  });
   rawPasteBtn.addEventListener('click', function(){
     var num = phone.value.trim();
     if(num.length !== 11){ toast('请输入 11 位手机号', true); phone.focus(); return; }
