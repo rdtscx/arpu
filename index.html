@@ -1214,6 +1214,13 @@
   function normBase(u){
     return (typeof u === 'string' && /^https:\/\//i.test(u)) ? u.replace(/\/+$/, '') : '';
   }
+  var PROXY_LAST_KEY = 'arpu_proxy_last';
+  function lastKnownProxy(){
+    try{ return normBase(localStorage.getItem(PROXY_LAST_KEY) || ''); }catch(e){ return ''; }
+  }
+  function rememberProxy(u){
+    try{ if(u) localStorage.setItem(PROXY_LAST_KEY, u); }catch(e){}
+  }
   function loadProxyUrl(){
     if(PROXY_URL) return Promise.resolve(PROXY_URL);
     if(cfgP) return cfgP;
@@ -1373,13 +1380,14 @@
       }, 15000);
     }
 
-    loadProxyUrl().then(function(base){
+    function attemptBases(bases, idx, lastErr){
       if(settled || mySeq !== reqSeq) return;
-      if(!base){ fallback('未取到转发地址'); return; }
+      if(idx >= bases.length){ fallback((lastErr && lastErr.message) || '未取到转发地址'); return; }
+      var base = bases[idx];
       var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
       var opts = { cache: 'no-store' };
       if(ctrl) opts.signal = ctrl.signal;
-      return fetch(url, opts).then(function(r){
+      fetch(url, opts).then(function(r){
         return r.text().then(function(txt){
           // 只要服务端有返回文本，就保留给「复制原始数据」，不论是否解析成功
           lastRawText = txt || '';
@@ -1389,12 +1397,22 @@
       }).then(function(txt){
         if(settled || mySeq !== reqSeq) return;
         var data = parseNative(txt);
-        if(data && data.arpu){ finishSuccess(txt, data); return; }
-        if(data && data.empty){ finishEmpty(txt); return; }
+        if(data && data.arpu){ rememberProxy(base); finishSuccess(txt, data); return; }
+        if(data && data.empty){ rememberProxy(base); finishEmpty(txt); return; }
         throw new Error('返回内容无法解析');
       }).catch(function(err){
-        fallback((err && err.message) || '网络异常');
+        if(settled || mySeq !== reqSeq) return;
+        attemptBases(bases, idx + 1, err);
       });
+    }
+
+    loadProxyUrl().then(function(base){
+      if(settled || mySeq !== reqSeq) return;
+      var bases = [];
+      if(base) bases.push(base);
+      var last = lastKnownProxy();
+      if(last && bases.indexOf(last) < 0) bases.push(last);
+      attemptBases(bases, 0, null);
     });
   }
 
