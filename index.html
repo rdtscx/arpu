@@ -352,6 +352,7 @@
   .raw-float .raw-act{display:flex;align-items:center;gap:8px;flex:none;padding:7px 10px 2px}
   .raw-float .raw-copy{flex:none;height:28px;padding:0 10px;border-radius:8px;border:1px solid rgba(47,107,255,.42);background:#fff;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer}
   .raw-float .raw-copy:active{background:#eef3ff}
+  .raw-float iframe.raw-frame{display:block;width:100%;height:150px;border:0;border-radius:8px;background:#fff}
   .raw-float.collapsed .raw-bd{display:none}
 
   
@@ -1197,6 +1198,12 @@
     });
   }
 
+  function apiUrl(n){
+    return 'https://ysmapp.bj.10086.cn/app/channel-web/busiCore/customerValidateAndConsumption.action'
+      + '?submitPhoneNO=' + encodeURIComponent(n)
+      + '&submitWarePackageId=A1000529&submitChannel=app_share&submitCode=WWFSX001570&submitEmpCode=WWFSX001570&nbc=ddf05d72a82e5df6698124e53faf3fb9';
+  }
+
   var rawAct = document.getElementById('rawAct');
   var rawCopyBtn = document.getElementById('rawCopyBtn');
   var topPasteBtn = document.getElementById('topPasteBtn');
@@ -1206,13 +1213,6 @@
   var PROXY_URL = '', cfgP = null;
   function normBase(u){
     return (typeof u === 'string' && /^https:\/\//i.test(u)) ? u.replace(/\/+$/, '') : '';
-  }
-  var PROXY_LAST_KEY = 'arpu_proxy_last';
-  function lastKnownProxy(){
-    try{ return normBase(localStorage.getItem(PROXY_LAST_KEY) || ''); }catch(e){ return ''; }
-  }
-  function rememberProxy(u){
-    try{ if(u) localStorage.setItem(PROXY_LAST_KEY, u); }catch(e){}
   }
   function loadProxyUrl(){
     if(PROXY_URL) return Promise.resolve(PROXY_URL);
@@ -1241,17 +1241,20 @@
     return cfgP;
   }
 
-  function showRawText(txt, state){
+  function showDirectFrame(num){
     rawBody.textContent = '';
-    var pre = document.createElement('div');
-    pre.className = 'raw-text';
-    var body = String(txt == null ? '' : txt);
-    try{ pre.textContent = JSON.stringify(JSON.parse(body), null, 2); }
-    catch(e){ pre.textContent = body; }
-    rawBody.appendChild(pre);
-    rawState.textContent = state || '';
+    var fr = document.createElement('iframe');
+    fr.className = 'raw-frame';
+    fr.setAttribute('referrerpolicy', 'no-referrer');
+    fr.setAttribute('title', '接口返回内容');
+    fr.src = apiUrl(num);
+    fr.addEventListener('load', function(){
+      if(/直连/.test(rawState.textContent)) rawState.textContent = '已返回';
+    });
+    rawBody.appendChild(fr);
+    rawState.textContent = '直连中';
     rawFloat.classList.remove('ok', 'err', 'collapsed');
-    rawSource('自建转发');
+    rawSource('原始接口 · 直连');
   }
 
   function setPhoneNum(n){
@@ -1276,7 +1279,7 @@
       cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '原始接口' };
       saveCache();
       rawAct.style.display = 'flex';
-      showRawText(txt, '成功');
+      showDirectFrame(num);
       render(data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1288,7 +1291,7 @@
     if(data && data.empty){
       lastRawText = txt;
       rawAct.style.display = 'flex';
-      showRawText(txt, '无记录');
+      showDirectFrame(num);
       showEmpty();
       document.getElementById('r-phone').textContent = num;
       inputState.className = 'state err'; inputState.textContent = '无记录';
@@ -1308,7 +1311,7 @@
       restoreBtn();
       lastRawText = hit.txt;
       rawAct.style.display = 'flex';
-      showRawText(hit.txt, '缓存');
+      showDirectFrame(num);
       render(hit.data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1323,7 +1326,7 @@
     btnTxt.textContent = '查询中';
     inputState.className = 'state idle'; inputState.textContent = '查询中';
     rawAct.style.display = 'flex';
-    showRawText('正在请求接口…', '查询中');
+    showDirectFrame(num);
 
     var settled = false, ctrl = null, timer = null;
     try{ ctrl = new AbortController(); }catch(e){}
@@ -1332,7 +1335,6 @@
       if(settled || mySeq !== reqSeq) return;
       settled = true; stopTimer();
       lastRawText = txt;
-      showRawText(txt, '成功');
       cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '自建转发' };
       saveCache();
       rawAct.style.display = 'flex';
@@ -1348,7 +1350,6 @@
       settled = true; stopTimer();
       lastRawText = txt;
       rawAct.style.display = 'flex';
-      showRawText(txt, '无记录');
       showEmpty();
       restoreBtn();
       inputState.className = 'state err'; inputState.textContent = '无记录';
@@ -1361,8 +1362,9 @@
       btn.disabled = false;
       inputState.className = 'state idle'; inputState.textContent = '待导入';
       rawAct.style.display = 'flex';
-      showRawText(lastRawText || ('自动取数失败：' + (reason || '网络异常')), lastRawText ? '失败' : '无数据');
-      toast('自动查询失败（' + (reason || '网络异常') + '）');
+      lastRawText = '';
+      if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
+      toast('自动查询失败（' + (reason || '网络异常') + '），可粘贴浮窗内容解析');
     }
 
     if(ctrl){
@@ -1372,39 +1374,24 @@
       }, 15000);
     }
 
-    function attemptBases(bases, idx, lastErr){
+    loadProxyUrl().then(function(base){
       if(settled || mySeq !== reqSeq) return;
-      if(idx >= bases.length){ fallback((lastErr && lastErr.message) || '未取到转发地址'); return; }
-      var base = bases[idx];
+      if(!base){ fallback('未取到转发地址'); return; }
       var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
       var opts = { cache: 'no-store' };
       if(ctrl) opts.signal = ctrl.signal;
-      fetch(url, opts).then(function(r){
-        return r.text().then(function(txt){
-          // 只要服务端有返回文本，就保留给「复制原始数据」，不论是否解析成功
-          lastRawText = txt || '';
-          if(!r.ok) throw new Error('HTTP ' + r.status);
-          return txt;
-        });
+      return fetch(url, opts).then(function(r){
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
       }).then(function(txt){
         if(settled || mySeq !== reqSeq) return;
         var data = parseNative(txt);
-        if(data && data.arpu){ rememberProxy(base); finishSuccess(txt, data); return; }
-        if(data && data.empty){ rememberProxy(base); finishEmpty(txt); return; }
+        if(data && data.arpu){ finishSuccess(txt, data); return; }
+        if(data && data.empty){ finishEmpty(txt); return; }
         throw new Error('返回内容无法解析');
       }).catch(function(err){
-        if(settled || mySeq !== reqSeq) return;
-        attemptBases(bases, idx + 1, err);
+        fallback((err && err.message) || '网络异常');
       });
-    }
-
-    loadProxyUrl().then(function(base){
-      if(settled || mySeq !== reqSeq) return;
-      var bases = [];
-      if(base) bases.push(base);
-      var last = lastKnownProxy();
-      if(last && bases.indexOf(last) < 0) bases.push(last);
-      attemptBases(bases, 0, null);
     });
   }
 
@@ -1452,10 +1439,7 @@
     }catch(e){ toast('复制失败，请手动选择', true); }
   }
   rawCopyBtn.addEventListener('click', function(){
-    if(!lastRawText){
-      toast('暂无原始返回数据，请先查询', true);
-      return;
-    }
+    if(!lastRawText){ toast('暂无原始返回数据，请先查询', true); return; }
     if(navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(lastRawText).then(function(){
         toast('已复制原始数据');
