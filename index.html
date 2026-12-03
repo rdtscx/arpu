@@ -397,6 +397,22 @@
   </div>
 
   
+  <div class="card" id="importArea" style="display:none">
+    <div class="row">
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div>
+      <div class="txt">
+        <div class="t">导入接口结果</div>
+        <div class="d">接口在新窗口打开后，全选复制返回内容，粘贴到下方自动解析填入</div>
+      </div>
+      <div class="act"><span class="state idle" id="import-state">待导入</span></div>
+    </div>
+    <div style="padding:0 16px 16px">
+      <button class="btn" id="openApiBtn">打开接口结果</button>
+      <textarea id="importText" spellcheck="false" placeholder='粘贴接口返回的完整内容，例如 {"errorCode":"success","entity":"{...}"}' style="width:100%;box-sizing:border-box;min-height:96px;margin-top:10px;padding:10px 12px;border:1px solid #d7dced;border-radius:10px;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:#1f2937;background:#fbfcff;resize:vertical"></textarea>
+      <button class="btn" id="importBtn" style="margin-top:10px">解析并填入</button>
+    </div>
+  </div>
+
   <div id="resultArea">
 
     <div class="section-title">查询结果</div>
@@ -519,95 +535,8 @@
 <script>
 (function(){
   "use strict";
-  // 运营商接口的 ACAO 固定为自己的域名，浏览器不能直连，查询统一走自建后端：
-  // VPS 上的 proxy.py（cloudflared 隧道提供 HTTPS）。地址写在仓库根的 current.json，
-  // 隧道重启换地址时服务器会自动更新；页面另外记住上一次成功的地址做兼容：
-  // 先试 current.json 里的，不行再试上次成功的，都不行就重新拉一次配置再试。
-  //
-  // GitHub Pages 给 current.json 发的是 Cache-Control: max-age=600，且 CDN 按路径缓存、
-  // 忽略 ?_t= 这种查询串，所以隧道换地址后最多 10 分钟内页面仍会拿到旧地址（查询报 530）。
-  // 修复路径改读 GitHub API（缓存 60s），只在地址失效时才用，平时不消耗 API 配额。
-  var CONFIG_URL = 'current.json';
-  var API_URL = 'https://api.github.com/repos/rdtscx/arpu/contents/current.json?ref=main';
-  var LAST_KEY = 'arpu_proxy_last';
-  var CFG_KEY = 'arpu_cfg_v1';
-  var CFG_TTL = 60 * 1000;
-  var proxyHint = '';
-
-  function normProxy(v){
-    return (typeof v === 'string' && /^https:\/\//i.test(v)) ? v.replace(/\/+$/, '') : '';
-  }
-  function lastProxy(){
-    try{ return normProxy(localStorage.getItem(LAST_KEY) || ''); }catch(e){ return ''; }
-  }
-  function rememberProxy(u){
-    try{ if(u) localStorage.setItem(LAST_KEY, u); }catch(e){}
-  }
-  function cachedConfig(){
-    try{
-      var o = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');
-      if(o && o.u && (Date.now() - o.ts) < CFG_TTL) return normProxy(o.u);
-    }catch(e){}
-    return '';
-  }
-  function storeConfig(u){
-    try{ if(u) localStorage.setItem(CFG_KEY, JSON.stringify({ u: u, ts: Date.now() })); }catch(e){}
-  }
-  function fetchPagesConfig(){
-    return fetch(CONFIG_URL + '?_t=' + Date.now(), { cache: 'no-store' })
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(j){ return normProxy(j && j.proxy); })
-      .catch(function(){ return ''; });
-  }
-  function fetchApiConfig(){
-    return fetch(API_URL + '&_=' + Date.now(), {
-      cache: 'no-store', headers: { 'Accept': 'application/vnd.github+json' }
-    })
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(j){
-        var b64 = (j && typeof j.content === 'string') ? j.content.replace(/\s+/g, '') : '';
-        if(!b64) return '';
-        return normProxy(JSON.parse(atob(b64)).proxy);
-      })
-      .catch(function(){ return ''; });
-  }
-  // 配置只拉一次（单例）：页面加载即预热，查询时通常已就绪。
-  // force 为修复模式：跳过 Pages 的陈旧缓存，直接向 API 要最新地址。
-  var cfgP = null;
-  function fetchConfig(force){
-    if(cfgP && !force) return cfgP;
-    var cached = force ? '' : cachedConfig();
-    var src = force
-      ? fetchApiConfig().then(function(u){ return u || fetchPagesConfig(); })
-      : (cached ? Promise.resolve(cached) : fetchPagesConfig());
-    cfgP = src.then(function(u){
-      u = u || lastProxy();
-      if(u) storeConfig(u);
-      proxyHint = u;
-      return u;
-    });
-    return cfgP;
-  }
-  // 返回候选地址列表：first 优先进，last 作为回退。
-  // 配置拉取超过 700ms 就先用上次成功的地址开跑，不把 current.json 的往返算进查询耗时
-  function loadProxy(force){
-    var last = lastProxy();
-    function pack(first){
-      var list = [];
-      if(first) list.push(first);
-      if(last && list.indexOf(last) < 0) list.push(last);
-      return list;
-    }
-    if(force){ cfgP = null; }
-    if(proxyHint && !force) return Promise.resolve(pack(proxyHint));
-    var cfg = fetchConfig(force).then(function(u){ return pack(u); });
-    if(!force && last){
-      return Promise.race([cfg, new Promise(function(res){
-        setTimeout(function(){ res(pack(last)); }, 700);
-      })]);
-    }
-    return cfg;
-  }
+  // 上游接口的 ACAO 固定为自己的域名，浏览器不能直接读取响应；
+  // 本页改为在查询时打开原始接口，由用户把返回内容粘贴回来解析。
 
   var $ = function(id){ return document.getElementById(id); };
   var phone = $('phone'), btn = $('btn'), btnTxt = $('btn-txt');
@@ -1242,162 +1171,80 @@
     return { arpu: vals, avg_3: avg3, avg_6: avg6 };
   }
 
-  function query(force){
+  function apiUrl(n){
+    return 'https://ysmapp.bj.10086.cn/app/channel-web/busiCore/customerValidateAndConsumption.action'
+      + '?submitPhoneNO=' + encodeURIComponent(n)
+      + '&submitWarePackageId=A1000529&submitChannel=app_share&submitCode=WWFSX001570&submitEmpCode=WWFSX001570&nbc=ddf05d72a82e5df6698124e53faf3fb9';
+  }
+
+  var importArea = document.getElementById('importArea');
+  var importText = document.getElementById('importText');
+
+  function importParse(){
     var num = phone.value.trim();
-    if(num.length !== 11){
-      toast('请输入 11 位手机号', true);
-      phone.focus();
-      return;
-    }
-    var mySeq = ++reqSeq; 
-    var hit = cache[phoneKey(num)];
-    if(!force && hit && (Date.now() - hit.ts) < CACHE_TTL){
-      restoreBtn();
-      rawShow(hit.txt, '缓存', true);
-      rawSource('本地缓存 · 原：' + (hit.src || '未知'));
-      render(hit.data, num);
-      emptyCard.classList.remove('show');
-      dataArea.style.display = 'block';
-      resultArea.classList.add('show');
-      inputState.className = 'state ok'; inputState.textContent = '查询成功';
-      return;
-    }
-    btn.disabled = true;
-    btn.classList.add('loading');
-    btnTxt.textContent = '查询中';
-    inputState.className = 'state idle'; inputState.textContent = '查询中';
-    rawShow('正在请求接口…', '请求中', null);
-
-    var settled = false, controllers = [];
-
-    function abortAll(){
-      for(var i = 0; i < controllers.length; i++){
-        try{ controllers[i].abort(); }catch(e){}
-      }
-      controllers = [];
-    }
-
-    function finishSuccess(txt, data, src, meta){
-      if(settled || mySeq !== reqSeq) return;
-      settled = true;
-      abortAll();
-      restoreBtn();
-      cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: src };
+    if(num.length !== 11){ toast('请输入 11 位手机号', true); phone.focus(); return; }
+    var txt = (importText.value || '').trim();
+    if(!txt){ toast('请先粘贴接口返回内容', true); return; }
+    var data = parseNative(txt);
+    if(data && data.arpu){
+      cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '原始接口' };
       saveCache();
       rawShow(txt, '成功', true);
-      rawSource(src);
+      rawSource('原始接口（手动导入）');
       render(data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
       resultArea.classList.add('show');
       inputState.className = 'state ok'; inputState.textContent = '查询成功';
+      importArea.style.display = 'none';
+      toast('已解析并填入');
+      return;
     }
-
-    function finishEmpty(txt){
-      if(settled || mySeq !== reqSeq) return;
-      settled = true;
-      abortAll();
-      restoreBtn();
+    if(data && data.empty){
       rawShow(txt, '无记录', false);
-      rawSource('自建代理（无记录）');
+      rawSource('原始接口（手动导入）');
       showEmpty();
       inputState.className = 'state err'; inputState.textContent = '无记录';
       toast('该号码暂无可查询的消费记录', true);
+      return;
     }
-
-    function finishFail(err){
-      if(settled || mySeq !== reqSeq) return;
-      settled = true;
-      abortAll();
-      restoreBtn();
-      var msg = (err && err.message) || '网络异常';
-      rawShow('请求失败：' + msg, '失败', false);
-      rawSource('自建代理不可用');
-      showEmpty();
-      inputState.className = 'state err'; inputState.textContent = '查询失败';
-      toast('查询失败，原因见左下角「接口原始数据」', true);
-    }
-
-    // 代理地址：先试 current.json 里的，再试上次成功的；都不行就重新拉一次配置再试
-    function attempt(refresh){
-      loadProxy(refresh).then(function(bases){
-        if(settled || mySeq !== reqSeq) return;
-        tryNext(bases.slice(), !!refresh, null);
-      });
-    }
-
-    function tryNext(bases, refreshed, lastErr){
-      if(settled || mySeq !== reqSeq) return;
-      if(!bases.length){
-        if(!refreshed){ attempt(true); return; }
-        finishFail(lastErr);
-        return;
-      }
-      var base = bases.shift();
-      rawSource('正在查询 · 自建代理');
-      // 用「上次成功地址」探路时给短超时：隧道重启后旧域名会卡到超时，
-      // 应在几秒内失败并回退到刚拉的新地址，不要让用户干等 12 秒
-      var perTimeout = (!refreshed && lastProxy() && base === lastProxy()) ? 4500 : 12000;
-      var ctrl = requestVia(base, num, perTimeout, function(err, txt, meta){
-        if(settled || mySeq !== reqSeq) return;
-        if(err){ tryNext(bases, refreshed, err); return; }
-        var data = parseNative(txt);
-        if(data && data.arpu){ rememberProxy(base); finishSuccess(txt, data, '自建代理', meta); return; }
-        if(data && data.empty){ rememberProxy(base); finishEmpty(txt); return; }
-        tryNext(bases, refreshed, new Error('返回内容无法解析'));
-      });
-      if(ctrl) controllers.push(ctrl);
-    }
-
-    attempt(false);
+    toast('无法解析，请粘贴完整的接口返回内容', true);
   }
 
-    function requestVia(base, n, timeout, cb){
-      var ctrl = null, timer = null, called = false;
-      function done(err, txt, meta){
-        if(called) return;
-        called = true;
-        if(timer) clearTimeout(timer);
-        cb(err, txt, meta);
-      }
-      function viaGet(meta){
-        // 兼容尚未升级的旧代理（只支持 GET）：POST 被拒时退回 GET，保证不断服
-        return fetch(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(n),
-                     { cache: 'no-store' })
-          .then(function(r){
-            if(!r.ok) throw new Error('HTTP ' + r.status);
-            return r.text();
-          })
-          .then(function(t){ done(null, t, meta); });
-      }
-      try{ ctrl = new AbortController(); }catch(e){}
-      var opts = {
-        method: 'POST', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: n })
-      };
-      if(ctrl){
-        opts.signal = ctrl.signal;
-        timer = setTimeout(function(){
-          try{ ctrl.abort(); }catch(e){}
-          done(new Error('请求超时'));
-        }, timeout);
-      }
-      fetch(base, opts)
-        .then(function(r){
-          var meta = {
-            cache: r.headers.get('X-Cache') || '',
-            age: r.headers.get('X-Cache-Age') || ''
-          };
-          if(r.status === 405 || r.status === 415 || r.status === 400) return viaGet(meta);
-          if(!r.ok) throw new Error(r.status === 429 ? '请求过于频繁' : ('HTTP ' + r.status));
-          var ct = (r.headers.get('content-type') || '').toLowerCase();
-          if(ct.indexOf('json') < 0) throw new Error('转发文件不可用');
-          return r.text().then(function(t){ done(null, t, meta); });
-        })
-        .catch(function(err){ done(err); });
-      return ctrl;
+  function query(force){
+    var num = phone.value.trim();
+    if(num.length !== 11){ toast('请输入 11 位手机号', true); phone.focus(); return; }
+    var hit = cache[phoneKey(num)];
+    if(!force && hit && (Date.now() - hit.ts) < CACHE_TTL){
+      restoreBtn();
+      rawShow(hit.txt, '缓存', true);
+      rawSource('本地缓存');
+      render(hit.data, num);
+      emptyCard.classList.remove('show');
+      dataArea.style.display = 'block';
+      resultArea.classList.add('show');
+      inputState.className = 'state ok'; inputState.textContent = '查询成功';
+      importArea.style.display = 'none';
+      return;
     }
+    importText.value = '';
+    importArea.style.display = 'block';
+    var w = null;
+    try{ w = window.open(apiUrl(num), '_blank'); }catch(e){}
+    restoreBtn();
+    if(w){
+      inputState.className = 'state idle'; inputState.textContent = '等待导入';
+      rawShow('已在新窗口打开接口返回：全选复制后粘贴到下方输入框，页面会自动解析', '等待导入', null);
+      rawSource('原始接口 · 新窗口');
+      toast('已打开接口，复制返回内容后粘贴到页面下方');
+    } else {
+      inputState.className = 'state idle'; inputState.textContent = '待打开接口';
+      rawShow('浏览器拦截了自动弹窗：点击「打开接口结果」，复制返回内容后粘贴到下方', '待打开', null);
+      rawSource('原始接口');
+      toast('自动弹窗被拦截，请点击「打开接口结果」', true);
+    }
+    try{ importArea.scrollIntoView({behavior:'smooth', block:'center'}); }catch(e){}
+  }
 
   function showEmpty(){
     dataArea.style.display = 'none';
@@ -1423,86 +1270,19 @@
     }
   }
 
-  // 预热：有上次成功的地址就直接 preconnect 到隧道域名，省掉配置请求；
-  // 预热请求本身在隧道上要 1~2.5s，不能靠它把连接"占住"，
-  // 真正省时间的是 DNS+TLS 预连接（浏览器会复用这条连接发查询）
-  var warmed = false;
-  function preconnect(u){
-    if(!u || !/^https:\/\//i.test(u)){ return; }
-    try{
-      var l = document.createElement('link');
-      l.rel = 'preconnect';
-      l.href = u;
-      l.crossOrigin = 'anonymous';
-      document.head.appendChild(l);
-    }catch(e){}
-  }
-  function pingProxy(u, ms){
-    return new Promise(function(res){
-      var timer = setTimeout(function(){ res(false); }, ms);
-      fetch(u + (u.indexOf('?') >= 0 ? '&' : '?') + 'ping=1', { cache: 'no-store' })
-        .then(function(r){ return r.ok ? r.json() : null; })
-        .then(function(j){ clearTimeout(timer); res(!!(j && j.ok)); })
-        .catch(function(){ clearTimeout(timer); res(false); });
-    });
-  }
-  function warmup(){
-    if(warmed){ return; }
-    warmed = true;
-    var last = lastProxy();
-    if(last){ preconnect(last); }
-    loadProxy(false).then(function(bases){
-      var b = bases && bases[0];
-      if(!b){ return; }
-      if(b !== last){ preconnect(b); }
-      return pingProxy(b, 4000).then(function(ok){
-        if(ok){ return; }
-        // 地址已失效（隧道换过地址，Pages 的 current.json 还是旧的）：
-        // 立刻改读 GitHub API 拿最新地址，ping 通过就记下来，查询时直接用新地址
-        return fetchApiConfig().then(function(u){
-          if(!u || u === b){ return; }
-          return pingProxy(u, 4000).then(function(ok2){
-            if(!ok2){ return; }
-            preconnect(u); rememberProxy(u); storeConfig(u);
-            proxyHint = u; cfgP = null;
-          });
-        });
-      });
-    }).catch(function(){});
-  }
-  // 页面一加载就预热（不等 idle：后台标签页里 requestIdleCallback 可能长时间不触发）
-  warmup();
-
-  // 自动恢复：地址会随隧道重启而轮换，页面一直开着时需要持续自愈，
-  // 而不是等用户查询时才撞上失效地址。可见期间每 5 分钟轻量 ping 一次当前地址，
-  // 失效就改读 GitHub API 取最新地址并重记；从后台切回前台时若已较久也补查一次。
-  var lastCheck = Date.now();
-  function healthCheck(){
-    if(document.hidden) return;
-    var cur = proxyHint || lastProxy();
-    if(!cur) return;
-    lastCheck = Date.now();
-    pingProxy(cur, 4000).then(function(ok){
-      if(ok) return;
-      fetchApiConfig().then(function(u){
-        if(!u || u === cur) return;
-        return pingProxy(u, 4000).then(function(ok2){
-          if(!ok2) return;
-          preconnect(u); rememberProxy(u); storeConfig(u);
-          proxyHint = u; cfgP = null;
-        });
-      });
-    }).catch(function(){});
-  }
-  document.addEventListener('visibilitychange', function(){
-    if(!document.hidden && (Date.now() - lastCheck) > 120 * 1000) healthCheck();
-  });
-  setInterval(healthCheck, 5 * 60 * 1000);
 
   phone.addEventListener('input', onInput);
   phone.addEventListener('keydown', function(e){ if(e.key === 'Enter') query(true); });
   btn.addEventListener('click', function(){ query(true); });
   $('rawHead').addEventListener('click', function(){ rawFloat.classList.toggle('collapsed'); });
+
+  $('openApiBtn').addEventListener('click', function(){
+    var num = phone.value.trim();
+    if(num.length !== 11){ toast('请输入 11 位手机号', true); phone.focus(); return; }
+    window.open(apiUrl(num), '_blank');
+  });
+  $('importBtn').addEventListener('click', importParse);
+  $('importText').addEventListener('paste', function(){ setTimeout(importParse, 0); });
 
   
   document.querySelectorAll('.fc-field input').forEach(function(inp){
