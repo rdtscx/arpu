@@ -1085,6 +1085,7 @@
     if(!res.entity) return { empty: true };
     var entity;
     try{ entity = typeof res.entity === 'string' ? JSON.parse(res.entity) : res.entity; }catch(e){ return null; }
+    var phoneNo = entity.phone_no ? String(entity.phone_no) : '';
     var vals = [], cur = prevMonth(currentMonth());
     for(var k = 1; k <= 6; k++){
       var v = entity['arpu_' + k];
@@ -1094,12 +1095,12 @@
       vals.push({ month: cur, arpu: n });
       cur = prevMonth(cur);
     }
-    if(!vals.length) return { empty: true };
+    if(!vals.length) return { empty: true, phone: phoneNo };
     var avg3 = Number(entity.arpu_avg);
     if(!(avg3 > 0)) avg3 = vals.length >= 3 ? (vals[0].arpu + vals[1].arpu + vals[2].arpu) / 3 : null;
     var avg6 = Number(entity.arpu_avg6);
     if(!(avg6 > 0)) avg6 = null;
-    return { arpu: vals, avg_3: avg3, avg_6: avg6 };
+    return { arpu: vals, avg_3: avg3, avg_6: avg6, phone: phoneNo };
   }
 
   var CONFIG_URL = 'current.json';
@@ -1247,12 +1248,23 @@
     rawSource('原始接口 · 直连');
   }
 
+  function setPhoneNum(n){
+    if(!/^1\d{10}$/.test(String(n || ''))) return false;
+    phone.value = n;
+    cntLabel.textContent = '11 / 11';
+    return true;
+  }
+
   function importParse(txtIn){
-    var num = phone.value.trim();
-    if(num.length !== 11){ toast('请输入 11 位手机号', true); phone.focus(); return; }
     var txt = (txtIn !== undefined && txtIn !== null ? String(txtIn) : (rawPasteBox.value || '')).trim();
     if(!txt){ toast('请先粘贴接口返回内容', true); showPasteBox(); return; }
     var data = parseNative(txt);
+    var num = (data && data.phone) || phone.value.trim();
+    if(!/^1\d{10}$/.test(num)){
+      toast('返回内容里没有识别到手机号，请粘贴完整返回数据', true);
+      return;
+    }
+    setPhoneNum(num);
     if(data && data.arpu){
       lastRawText = txt;
       cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '原始接口' };
@@ -1261,7 +1273,7 @@
       rawPasteBox.style.display = 'none';
       rawAct.style.display = 'flex';
       rawTip.textContent = '已导入，浮窗为接口直连原始数据';
-      if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
+      showDirectFrame(num);
       render(data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1274,8 +1286,9 @@
       lastRawText = txt;
       rawAct.style.display = 'flex';
       rawTip.textContent = '接口无记录，浮窗为直连原始数据';
-      if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
+      showDirectFrame(num);
       showEmpty();
+      document.getElementById('r-phone').textContent = num;
       inputState.className = 'state err'; inputState.textContent = '无记录';
       toast('该号码暂无可查询的消费记录', true);
       return;
@@ -1440,8 +1453,6 @@
     }
   });
   topPasteBtn.addEventListener('click', function(){
-    var num = phone.value.trim();
-    if(num.length !== 11){ toast('请先填写 11 位手机号', true); phone.focus(); return; }
     rawFloat.classList.remove('collapsed');
     if(navigator.clipboard && navigator.clipboard.readText){
       navigator.clipboard.readText().then(function(t){
@@ -1457,8 +1468,6 @@
     }
   });
   rawPasteBtn.addEventListener('click', function(){
-    var num = phone.value.trim();
-    if(num.length !== 11){ toast('请输入 11 位手机号', true); phone.focus(); return; }
     if(navigator.clipboard && navigator.clipboard.readText){
       navigator.clipboard.readText().then(function(t){
         if(t && t.trim()){ importParse(t); }
