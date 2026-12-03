@@ -1362,7 +1362,6 @@
       btn.disabled = false;
       inputState.className = 'state idle'; inputState.textContent = '待导入';
       rawAct.style.display = 'flex';
-      lastRawText = '';
       if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
       toast('自动查询失败（' + (reason || '网络异常') + '），可粘贴浮窗内容解析');
     }
@@ -1381,8 +1380,12 @@
       var opts = { cache: 'no-store' };
       if(ctrl) opts.signal = ctrl.signal;
       return fetch(url, opts).then(function(r){
-        if(!r.ok) throw new Error('HTTP ' + r.status);
-        return r.text();
+        return r.text().then(function(txt){
+          // 只要服务端有返回文本，就保留给「复制原始数据」，不论是否解析成功
+          lastRawText = txt || '';
+          if(!r.ok) throw new Error('HTTP ' + r.status);
+          return txt;
+        });
       }).then(function(txt){
         if(settled || mySeq !== reqSeq) return;
         var data = parseNative(txt);
