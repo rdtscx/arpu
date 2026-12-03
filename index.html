@@ -1442,7 +1442,10 @@
     }catch(e){ toast('复制失败，请手动选择', true); }
   }
   rawCopyBtn.addEventListener('click', function(){
-    if(!lastRawText){ toast('暂无原始返回数据，请先查询', true); return; }
+    if(!lastRawText){
+      toast(document.querySelector('iframe.raw-frame') ? '直连内容无法被脚本读取，请长按浮窗内文字手动复制' : '暂无原始返回数据，请先查询', true);
+      return;
+    }
     if(navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(lastRawText).then(function(){
         toast('已复制原始数据');
