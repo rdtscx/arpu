@@ -1392,10 +1392,8 @@
       }, 15000);
     }
 
-    loadProxyUrl().then(function(base){
+    Promise.resolve('https://arpu.151365.cc/api/query?url=' + encodeURIComponent(apiUrl(num))).then(function(url){
       if(settled || mySeq !== reqSeq) return;
-      if(!base){ fallback('未取到转发地址'); return; }
-      var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
       var opts = { cache: 'no-store' };
       if(ctrl) opts.signal = ctrl.signal;
       return fetch(url, opts).then(function(r){
