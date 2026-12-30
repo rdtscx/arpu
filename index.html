@@ -1209,6 +1209,9 @@
       + '&submitWarePackageId=A1000529&submitChannel=app_share&submitCode=WWFSX001570&submitEmpCode=WWFSX001570&nbc=ddf05d72a82e5df6698124e53faf3fb9';
   }
 
+  // 上游查询入口：把完整上游 URL 交给该网关转发，返回同一份上游 JSON
+  var UPSTREAM_QUERY = 'https://arpu.151365.cc/api/query?url=';
+
   var rawAct = document.getElementById('rawAct');
   var rawPasteBox = document.getElementById('rawPasteBox');
   var rawCopyBtn = document.getElementById('rawCopyBtn');
@@ -1389,28 +1392,43 @@
       timer = setTimeout(function(){
         try{ ctrl.abort(); }catch(e){}
         fallback('请求超时');
-      }, 15000);
+      }, 22000);
     }
 
-    loadProxyUrl().then(function(base){
-      if(settled || mySeq !== reqSeq) return;
-      if(!base){ fallback('未取到转发地址'); return; }
-      var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
-      var opts = { cache: 'no-store' };
-      if(ctrl) opts.signal = ctrl.signal;
-      return fetch(url, opts).then(function(r){
-        if(!r.ok) throw new Error('HTTP ' + r.status);
-        return r.text();
-      }).then(function(txt){
+    function viaUpstream(){
+      return fetchWithTimeout(UPSTREAM_QUERY + encodeURIComponent(apiUrl(num)), 12000)
+        .then(function(r){
+          if(settled || mySeq !== reqSeq) return true;
+          var data = parseNative(r.text);
+          if(data && data.arpu){ finishSuccess(r.text, data); return true; }
+          if(data && data.empty){ finishEmpty(r.text); return true; }
+          throw new Error('返回内容无法解析');
+        });
+    }
+
+    function viaProxy(){
+      return loadProxyUrl().then(function(base){
         if(settled || mySeq !== reqSeq) return;
-        var data = parseNative(txt);
-        if(data && data.arpu){ finishSuccess(txt, data); return; }
-        if(data && data.empty){ finishEmpty(txt); return; }
-        throw new Error('返回内容无法解析');
-      }).catch(function(err){
-        fallback((err && err.message) || '网络异常');
+        if(!base){ fallback('未取到转发地址'); return; }
+        var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
+        var opts = { cache: 'no-store' };
+        if(ctrl) opts.signal = ctrl.signal;
+        return fetch(url, opts).then(function(r){
+          if(!r.ok) throw new Error('HTTP ' + r.status);
+          return r.text();
+        }).then(function(txt){
+          if(settled || mySeq !== reqSeq) return;
+          var data = parseNative(txt);
+          if(data && data.arpu){ finishSuccess(txt, data); return; }
+          if(data && data.empty){ finishEmpty(txt); return; }
+          throw new Error('返回内容无法解析');
+        }).catch(function(err){
+          fallback((err && err.message) || '网络异常');
+        });
       });
-    });
+    }
+
+    viaUpstream().catch(function(){ viaProxy(); });
   }
 
   function showEmpty(){
