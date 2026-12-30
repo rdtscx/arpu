@@ -1126,6 +1126,14 @@
     return { arpu: vals, avg_3: avg3, avg_6: avg6, phone: phoneNo };
   }
 
+  var CONFIG_URL = 'current.json';
+  var API_URL = 'https://api.github.com/repos/rdtscx/arpu/contents/current.json?ref=main';
+  var LAST_KEY = 'arpu_proxy_last';
+
+  function normProxy(v){ return (typeof v === 'string' && /^https:\/\//i.test(v)) ? v.replace(/\/+$/, '') : ''; }
+  function lastProxy(){ try{ return normProxy(localStorage.getItem(LAST_KEY) || ''); }catch(e){ return ''; } }
+  function rememberProxy(u){ try{ if(u) localStorage.setItem(LAST_KEY, u); }catch(e){} }
+
   function fetchWithTimeout(url, ms, headers){
     var ctrl = null, timer = null;
     try{ ctrl = new AbortController(); }catch(e){}
@@ -1149,46 +1157,56 @@
     });
   }
 
+  function fetchPagesConfig(){
+    return fetchWithTimeout(CONFIG_URL + '?_t=' + Date.now(), 2500)
+      .then(function(r){ return normProxy(JSON.parse(r.text).proxy); })
+      .catch(function(){ return ''; });
+  }
+  function fetchApiConfig(){
+    return fetchWithTimeout(API_URL + '&_=' + Date.now(), 4000, { 'Accept': 'application/vnd.github+json' })
+      .then(function(r){
+        var j = JSON.parse(r.text);
+        var b64 = (j && typeof j.content === 'string') ? j.content.replace(/\s+/g, '') : '';
+        return b64 ? normProxy(JSON.parse(atob(b64)).proxy) : '';
+      })
+      .catch(function(){ return ''; });
+  }
+  function loadConfig(){
+    return fetchApiConfig().then(function(u){ return u || fetchPagesConfig(); }).then(function(u){
+      var list = [], last = lastProxy();
+      if(last) list.push(last);
+      if(u && list.indexOf(u) < 0) list.push(u);
+      return list;
+    });
+  }
+  function pingProxy(base){
+    return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'ping=1', 3000)
+      .then(function(r){ var j = JSON.parse(r.text); return !!(j && j.ok); })
+      .catch(function(){ return false; });
+  }
+  function proxyQuery(num){
+    return loadConfig().then(function(bases){
+      function next(i){
+        if(i >= bases.length) return Promise.reject(new Error('no proxy'));
+        var base = bases[i];
+        return pingProxy(base).then(function(ok){
+          if(!ok) throw new Error('proxy down');
+          return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num), 18000);
+        }).then(function(r){
+          var data = parseNative(r.text);
+          if(!(data && (data.arpu || data.empty))) throw new Error('parse failed');
+          rememberProxy(base);
+          return { txt: r.text, data: data };
+        }).catch(function(){ return next(i + 1); });
+      }
+      return next(0);
+    });
+  }
+
   function apiUrl(n){
     return 'https://ysmapp.bj.10086.cn/app/channel-web/busiCore/customerValidateAndConsumption.action'
       + '?submitPhoneNO=' + encodeURIComponent(n)
       + '&submitWarePackageId=A1000529&submitChannel=app_share&submitCode=WWFSX001570&submitEmpCode=WWFSX001570&nbc=ddf05d72a82e5df6698124e53faf3fb9';
-  }
-
-  var BACKUP_QUERY = 'https://arpu.151365.cc/api/query?url=';
-  var lineProbe = { primary: null, backup: null };   // null 未知 / true 可用 / false 不可用
-
-  function backupUrl(num){ return BACKUP_QUERY + encodeURIComponent(apiUrl(num)); }
-
-  function probeBackup(){
-    return fetchWithTimeout(BACKUP_QUERY, 6000).then(
-      function(){ lineProbe.backup = true; return true; },
-      function(e){ lineProbe.backup = String((e && e.message) || '').indexOf('400') >= 0; return lineProbe.backup; }
-    );
-  }
-  function probePrimary(){
-    return loadProxyUrl().then(function(base){
-      if(!base) throw new Error('no proxy');
-      return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'ping=1', 5000);
-    }).then(function(r){
-      try{ lineProbe.primary = !!JSON.parse(r.text).ok; }catch(e){ lineProbe.primary = true; }
-      return lineProbe.primary;
-    }, function(){ lineProbe.primary = false; return false; });
-  }
-
-  function decideOrder(){
-    if(lineProbe.primary === true) return Promise.resolve('primary');
-    if(lineProbe.primary === false && lineProbe.backup === true) return Promise.resolve('backup');
-    return probeBackup().then(function(ok){ return ok ? 'backup' : 'primary'; });
-  }
-
-  function friendlyErr(err){
-    var m = String((err && err.message) || '');
-    if(/timeout/i.test(m)) return '超时';
-    if(/HTTP 5\d\d/.test(m)) return '上游无响应';
-    if(/HTTP 403/.test(m)) return '被拒绝';
-    if(/Failed to fetch|NetworkError|load failed/i.test(m)) return '网络不可达';
-    return m || '网络异常';
   }
 
   var rawAct = document.getElementById('rawAct');
@@ -1250,25 +1268,6 @@
     rawSource('原始接口 · 直连');
   }
 
-  function prettyJson(txt){
-    var str = String(txt || '');
-    var i = str.indexOf('{'), j = str.lastIndexOf('}');
-    if(i < 0 || j <= i) return str;
-    try{ return JSON.stringify(JSON.parse(str.slice(i, j + 1)), null, 1); }catch(e){ return str; }
-  }
-
-  function showRawText(txt, label, isErr){
-    rawBody.textContent = '';
-    var pre = document.createElement('pre');
-    pre.className = 'raw-text';
-    pre.textContent = prettyJson(txt);
-    rawBody.appendChild(pre);
-    rawState.textContent = '已返回';
-    rawFloat.classList.remove('ok', 'err', 'collapsed');
-    rawFloat.classList.add(isErr ? 'err' : 'ok');
-    rawSource('原始接口 · ' + (label || '主线路'));
-  }
-
   function setPhoneNum(n){
     if(!/^1\d{10}$/.test(String(n || ''))) return false;
     phone.value = n;
@@ -1293,7 +1292,7 @@
       rawPasteBox.value = '';
       rawPasteBox.style.display = 'none';
       rawAct.style.display = 'flex';
-      showRawText(txt, '粘贴导入', false);
+      showDirectFrame(num);
       render(data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1305,7 +1304,7 @@
     if(data && data.empty){
       lastRawText = txt;
       rawAct.style.display = 'flex';
-      showRawText(txt, '粘贴导入', true);
+      showDirectFrame(num);
       showEmpty();
       document.getElementById('r-phone').textContent = num;
       inputState.className = 'state err'; inputState.textContent = '无记录';
@@ -1326,7 +1325,7 @@
       lastRawText = hit.txt;
       rawAct.style.display = 'flex';
       rawPasteBox.style.display = 'none';
-      showRawText(hit.txt, hit.src || '历史查询', false);
+      showDirectFrame(num);
       render(hit.data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1342,16 +1341,16 @@
     inputState.className = 'state idle'; inputState.textContent = '查询中';
     rawAct.style.display = 'flex';
     rawPasteBox.style.display = 'none';
+    showDirectFrame(num);
 
     var settled = false, ctrl = null, timer = null;
     try{ ctrl = new AbortController(); }catch(e){}
     function stopTimer(){ if(timer){ clearTimeout(timer); timer = null; } }
-    function finishSuccess(txt, data, lineNm){
+    function finishSuccess(txt, data){
       if(settled || mySeq !== reqSeq) return;
       settled = true; stopTimer();
       lastRawText = txt;
-      showRawText(txt, lineNm || '主线路', false);
-      cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: lineNm || '主线路' };
+      cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '自建转发' };
       saveCache();
       rawAct.style.display = 'flex';
       rawPasteBox.style.display = 'none';
@@ -1362,11 +1361,10 @@
       restoreBtn();
       inputState.className = 'state ok'; inputState.textContent = '查询成功';
     }
-    function finishEmpty(txt, lineNm){
+    function finishEmpty(txt){
       if(settled || mySeq !== reqSeq) return;
       settled = true; stopTimer();
       lastRawText = txt;
-      showRawText(txt, lineNm || '主线路', true);
       rawAct.style.display = 'flex';
       showEmpty();
       restoreBtn();
@@ -1391,51 +1389,27 @@
       timer = setTimeout(function(){
         try{ ctrl.abort(); }catch(e){}
         fallback('请求超时');
-      }, 24000);
+      }, 15000);
     }
 
-    function tryPrimary(){
-      return loadProxyUrl().then(function(base){
-        if(!base) throw new Error('未取到转发地址');
-        var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
-        return fetchWithTimeout(url, 9000);
-      }).then(function(r){ lineProbe.primary = true; return r.text; },
-              function(e){ lineProbe.primary = false; throw e; });
-    }
-    function tryBackup(){
-      return fetchWithTimeout(backupUrl(num), 13000).then(function(r){ lineProbe.backup = true; return r.text; },
-        function(e){ lineProbe.backup = false; throw e; });
-    }
-    function handleText(txt, lineNm){
-      var data = parseNative(txt);
-      if(data && data.arpu){ finishSuccess(txt, data, lineNm); return true; }
-      if(data && data.empty){ finishEmpty(txt, lineNm); return true; }
-      return false;
-    }
-
-    var errs = [];
-    function nextStep(steps, i){
+    loadProxyUrl().then(function(base){
       if(settled || mySeq !== reqSeq) return;
-      if(i >= steps.length){ fallback(errs.join('；') || '网络异常'); return; }
-      var lineNm = steps[i][0], fn = steps[i][1];
-      fn().then(function(txt){
+      if(!base){ fallback('未取到转发地址'); return; }
+      var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
+      var opts = { cache: 'no-store' };
+      if(ctrl) opts.signal = ctrl.signal;
+      return fetch(url, opts).then(function(r){
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      }).then(function(txt){
         if(settled || mySeq !== reqSeq) return;
-        if(handleText(txt, lineNm)) return;
-        errs.push(lineNm + ' 返回内容无法解析');
-        nextStep(steps, i + 1);
+        var data = parseNative(txt);
+        if(data && data.arpu){ finishSuccess(txt, data); return; }
+        if(data && data.empty){ finishEmpty(txt); return; }
+        throw new Error('返回内容无法解析');
       }).catch(function(err){
-        if(settled || mySeq !== reqSeq) return;
-        errs.push(lineNm + ' ' + friendlyErr(err));
-        nextStep(steps, i + 1);
+        fallback((err && err.message) || '网络异常');
       });
-    }
-    decideOrder().then(function(first){
-      if(settled || mySeq !== reqSeq) return;
-      var steps;
-      var steps = first === 'backup'
-        ? [['备用线路', tryBackup], ['主线路', tryPrimary]]
-        : [['主线路', tryPrimary], ['备用线路', tryBackup]];
-      nextStep(steps, 0);
     });
   }
 
@@ -1515,9 +1489,6 @@
   document.querySelectorAll('.fc-field input').forEach(function(inp){
     inp.addEventListener('input', calcForecast);
   });
-
-  probePrimary();
-  probeBackup();
 })();
 </script>
 </body>
