@@ -1395,7 +1395,8 @@
       }, 22000);
     }
 
-    function viaUpstream(){
+    // 网关偶发 5xx，失败就重试，最多 3 次
+    function viaUpstream(left){
       return fetchWithTimeout(UPSTREAM_QUERY + encodeURIComponent(apiUrl(num)), 12000)
         .then(function(r){
           if(settled || mySeq !== reqSeq) return true;
@@ -1403,6 +1404,11 @@
           if(data && data.arpu){ finishSuccess(r.text, data); return true; }
           if(data && data.empty){ finishEmpty(r.text); return true; }
           throw new Error('返回内容无法解析');
+        })
+        .catch(function(err){
+          if(left <= 1 || settled || mySeq !== reqSeq) throw err;
+          return new Promise(function(res){ setTimeout(res, 250); })
+            .then(function(){ return viaUpstream(left - 1); });
         });
     }
 
@@ -1428,7 +1434,7 @@
       });
     }
 
-    viaUpstream().catch(function(){ viaProxy(); });
+    viaUpstream(3).catch(function(){ viaProxy(); });
   }
 
   function showEmpty(){
