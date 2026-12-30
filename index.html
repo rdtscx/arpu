@@ -144,6 +144,28 @@
   .input-note{
     margin-top:10px;font-size:12px;color:var(--muted);text-align:center;
   }
+  .linebar{
+    margin-top:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+    font-size:12px;color:var(--muted);
+  }
+  .linebar .lb{font-weight:600;color:var(--ink-2);margin-right:2px}
+  .line-pill{
+    height:28px;padding:0 11px;border-radius:14px;border:1px solid var(--line);
+    background:#fff;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer;
+    display:inline-flex;align-items:center;gap:5px;
+    transition:border-color .16s, color .16s, background .16s;
+  }
+  .line-pill:hover{border-color:rgba(47,107,255,.45);color:var(--accent)}
+  .line-pill.on{background:var(--accent-soft);border-color:rgba(47,107,255,.5);color:var(--accent)}
+  .line-pill .dot{width:6px;height:6px;border-radius:50%;background:var(--faint);flex:none}
+  .line-pill .dot.ok{background:var(--ok)}
+  .line-pill .dot.bad{background:var(--up)}
+  .line-pill .dot.wait{background:#eab308;animation:pulse 1.1s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.25}}
+  .line-src{display:none;margin-top:10px;font-size:12px;color:var(--muted);text-align:center}
+  .line-src b{color:var(--ink-2);font-weight:600}
+  .line-note{margin-top:8px;font-size:11.5px;color:var(--faint);text-align:center;line-height:1.6}
+  .line-note a{color:var(--accent);text-decoration:none}
 
   
   .overview{display:flex;align-items:stretch;padding:18px 16px;gap:14px}
@@ -357,6 +379,11 @@
   .raw-float .raw-tip{font-size:10px;line-height:1.3;color:var(--muted)}
   .raw-float .raw-paste-box{display:none;flex:none;margin:2px 9px 4px;height:64px;padding:6px 8px;border:1px solid rgba(47,107,255,.35);border-radius:8px;background:#fff;color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;line-height:1.4;resize:none}
   .raw-float iframe.raw-frame{display:block;width:100%;height:150px;border:0;border-radius:8px;background:#fff}
+  .raw-float pre.raw-json{
+    white-space:pre-wrap;word-break:break-all;padding:2px 2px 4px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:10.5px;line-height:1.45;color:var(--ink-2);
+  }
   .raw-float.collapsed .raw-bd{display:none}
 
   
@@ -415,6 +442,14 @@
         <svg id="btn-ico" viewBox="0 0 24 24"><path d="M3 17l6-6-6-6M13 19h8"/></svg>
         <span id="btn-txt">查询话费</span>
       </button>
+      <div class="linebar" id="lineBar">
+        <span class="lb">线路</span>
+        <button class="line-pill on" type="button" data-line="auto">自动<span class="dot wait" id="dotAuto"></span></button>
+        <button class="line-pill" type="button" data-line="primary">主线路<span class="dot" id="dotPrimary"></span></button>
+        <button class="line-pill" type="button" data-line="backup">备用线路<span class="dot" id="dotBackup"></span></button>
+      </div>
+      <div class="line-src" id="lineSrc"></div>
+      <div class="line-note">主线路：GitHub Pages + 自建转发隧道　·　备用线路：<a href="https://arpu.151365.cc/" target="_blank" rel="noopener">arpu.151365.cc</a></div>
     </div>
   </div>
 
@@ -1126,14 +1161,6 @@
     return { arpu: vals, avg_3: avg3, avg_6: avg6, phone: phoneNo };
   }
 
-  var CONFIG_URL = 'current.json';
-  var API_URL = 'https://api.github.com/repos/rdtscx/arpu/contents/current.json?ref=main';
-  var LAST_KEY = 'arpu_proxy_last';
-
-  function normProxy(v){ return (typeof v === 'string' && /^https:\/\//i.test(v)) ? v.replace(/\/+$/, '') : ''; }
-  function lastProxy(){ try{ return normProxy(localStorage.getItem(LAST_KEY) || ''); }catch(e){ return ''; } }
-  function rememberProxy(u){ try{ if(u) localStorage.setItem(LAST_KEY, u); }catch(e){} }
-
   function fetchWithTimeout(url, ms, headers){
     var ctrl = null, timer = null;
     try{ ctrl = new AbortController(); }catch(e){}
@@ -1157,56 +1184,89 @@
     });
   }
 
-  function fetchPagesConfig(){
-    return fetchWithTimeout(CONFIG_URL + '?_t=' + Date.now(), 2500)
-      .then(function(r){ return normProxy(JSON.parse(r.text).proxy); })
-      .catch(function(){ return ''; });
-  }
-  function fetchApiConfig(){
-    return fetchWithTimeout(API_URL + '&_=' + Date.now(), 4000, { 'Accept': 'application/vnd.github+json' })
-      .then(function(r){
-        var j = JSON.parse(r.text);
-        var b64 = (j && typeof j.content === 'string') ? j.content.replace(/\s+/g, '') : '';
-        return b64 ? normProxy(JSON.parse(atob(b64)).proxy) : '';
-      })
-      .catch(function(){ return ''; });
-  }
-  function loadConfig(){
-    return fetchApiConfig().then(function(u){ return u || fetchPagesConfig(); }).then(function(u){
-      var list = [], last = lastProxy();
-      if(last) list.push(last);
-      if(u && list.indexOf(u) < 0) list.push(u);
-      return list;
-    });
-  }
-  function pingProxy(base){
-    return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'ping=1', 3000)
-      .then(function(r){ var j = JSON.parse(r.text); return !!(j && j.ok); })
-      .catch(function(){ return false; });
-  }
-  function proxyQuery(num){
-    return loadConfig().then(function(bases){
-      function next(i){
-        if(i >= bases.length) return Promise.reject(new Error('no proxy'));
-        var base = bases[i];
-        return pingProxy(base).then(function(ok){
-          if(!ok) throw new Error('proxy down');
-          return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num), 18000);
-        }).then(function(r){
-          var data = parseNative(r.text);
-          if(!(data && (data.arpu || data.empty))) throw new Error('parse failed');
-          rememberProxy(base);
-          return { txt: r.text, data: data };
-        }).catch(function(){ return next(i + 1); });
-      }
-      return next(0);
-    });
-  }
-
   function apiUrl(n){
     return 'https://ysmapp.bj.10086.cn/app/channel-web/busiCore/customerValidateAndConsumption.action'
       + '?submitPhoneNO=' + encodeURIComponent(n)
       + '&submitWarePackageId=A1000529&submitChannel=app_share&submitCode=WWFSX001570&submitEmpCode=WWFSX001570&nbc=ddf05d72a82e5df6698124e53faf3fb9';
+  }
+
+  /* ================= 线路模块：主线路（cloudflare 隧道）+ 备用线路（arpu.151365.cc） ================= */
+  var LINE_KEY = 'arpu_line_mode';              // auto | primary | backup
+  var BACKUP_HOST = 'https://arpu.151365.cc';
+  var BACKUP_QUERY = BACKUP_HOST + '/api/query?url=';
+  var lineMode = 'auto';
+  try{
+    var lm = localStorage.getItem(LINE_KEY);
+    if(lm === 'primary' || lm === 'backup' || lm === 'auto') lineMode = lm;
+  }catch(e){}
+
+  function saveLineMode(v){
+    lineMode = v;
+    try{ localStorage.setItem(LINE_KEY, v); }catch(e){}
+  }
+
+  function lineName(k){ return k === 'primary' ? '主线路' : (k === 'backup' ? '备用线路' : '自动'); }
+
+  function setDot(id, st){
+    var el = document.getElementById(id);
+    if(!el) return;
+    el.className = 'dot' + (st ? ' ' + st : '');
+  }
+  function markLine(name, ok){
+    var st = ok ? 'ok' : 'bad';
+    if(name === '主线路') setDot('dotPrimary', st);
+    if(name === '备用线路') setDot('dotBackup', st);
+    if(ok) setDot('dotAuto', 'ok');
+  }
+  function setLineSrc(text){
+    var el = document.getElementById('lineSrc');
+    if(el){ el.innerHTML = text || ''; el.style.display = text ? 'block' : 'none'; }
+  }
+
+  // 备用接口：把上游完整 URL 交给备用站转发，返回同一份上游 JSON
+  function backupUrl(num){ return BACKUP_QUERY + encodeURIComponent(apiUrl(num)); }
+
+  // 轻量探测：备用站对缺少 url 参数返回 400，说明接口在线且不需要打上游
+  function probeBackup(){
+    return fetchWithTimeout(BACKUP_QUERY, 6000).then(function(){ return true; })
+      .catch(function(e){
+        var m = String((e && e.message) || '');
+        return m.indexOf('400') >= 0;
+      });
+  }
+  function probePrimary(){
+    return loadProxyUrl().then(function(base){
+      if(!base) return false;
+      return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'ping=1', 5000)
+        .then(function(r){
+          try{ var j = JSON.parse(r.text); return !!(j && j.ok); }catch(e){ return true; }
+        })
+        .catch(function(){ return false; });
+    }).catch(function(){ return false; });
+  }
+  function refreshLineDots(){
+    setDot('dotPrimary', 'wait'); setDot('dotBackup', 'wait'); setDot('dotAuto', 'wait');
+    var done = { p: false, b: false }, ok = { p: false, b: false };
+    function sync(){
+      if(!(done.p && done.b)) return;
+      setDot('dotAuto', (ok.p || ok.b) ? 'ok' : 'bad');
+    }
+    probePrimary().then(function(v){ done.p = true; ok.p = v; setDot('dotPrimary', v ? 'ok' : 'bad'); sync(); });
+    probeBackup().then(function(v){ done.b = true; ok.b = v; setDot('dotBackup', v ? 'ok' : 'bad'); sync(); });
+  }
+  function renderLinePills(){
+    var list = document.querySelectorAll('.line-pill');
+    for(var i = 0; i < list.length; i++){
+      list[i].classList.toggle('on', list[i].getAttribute('data-line') === lineMode);
+    }
+  }
+  function friendlyErr(err){
+    var m = String((err && err.message) || '');
+    if(/timeout/i.test(m)) return '超时';
+    if(/HTTP 5\d\d/.test(m)) return '上游无响应';
+    if(/HTTP 403/.test(m)) return '被拒绝';
+    if(/Failed to fetch|NetworkError|load failed/i.test(m)) return '网络不可达';
+    return m || '网络异常';
   }
 
   var rawAct = document.getElementById('rawAct');
@@ -1268,6 +1328,25 @@
     rawSource('原始接口 · 直连');
   }
 
+  function prettyJson(txt){
+    var str = String(txt || '');
+    var i = str.indexOf('{'), j = str.lastIndexOf('}');
+    if(i < 0 || j <= i) return str;
+    try{ return JSON.stringify(JSON.parse(str.slice(i, j + 1)), null, 1); }catch(e){ return str; }
+  }
+
+  function showRawText(txt, label, isErr){
+    rawBody.textContent = '';
+    var pre = document.createElement('pre');
+    pre.className = 'raw-json';
+    pre.textContent = prettyJson(txt);
+    rawBody.appendChild(pre);
+    rawState.textContent = '已返回';
+    rawFloat.classList.remove('ok', 'err', 'collapsed');
+    rawFloat.classList.add(isErr ? 'err' : 'ok');
+    rawSource('原始接口 · ' + (label || '主线路'));
+  }
+
   function setPhoneNum(n){
     if(!/^1\d{10}$/.test(String(n || ''))) return false;
     phone.value = n;
@@ -1292,7 +1371,8 @@
       rawPasteBox.value = '';
       rawPasteBox.style.display = 'none';
       rawAct.style.display = 'flex';
-      showDirectFrame(num);
+      showRawText(txt, '粘贴导入', false);
+      setLineSrc('粘贴导入 · 来源 <b>原始接口</b>');
       render(data, num);
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
@@ -1304,7 +1384,8 @@
     if(data && data.empty){
       lastRawText = txt;
       rawAct.style.display = 'flex';
-      showDirectFrame(num);
+      showRawText(txt, '粘贴导入', true);
+      setLineSrc('粘贴导入 · 来源 <b>原始接口</b>');
       showEmpty();
       document.getElementById('r-phone').textContent = num;
       inputState.className = 'state err'; inputState.textContent = '无记录';
@@ -1325,8 +1406,9 @@
       lastRawText = hit.txt;
       rawAct.style.display = 'flex';
       rawPasteBox.style.display = 'none';
-      showDirectFrame(num);
+      showRawText(hit.txt, hit.src || '历史查询', false);
       render(hit.data, num);
+      setLineSrc('缓存结果 · 来源 <b>' + (hit.src || '历史查询') + '</b>');
       emptyCard.classList.remove('show');
       dataArea.style.display = 'block';
       resultArea.classList.add('show');
@@ -1335,22 +1417,25 @@
     }
 
     lastRawText = '';
+    setLineSrc('');
     btn.disabled = true;
     btn.classList.add('loading');
     btnTxt.textContent = '查询中';
     inputState.className = 'state idle'; inputState.textContent = '查询中';
     rawAct.style.display = 'flex';
     rawPasteBox.style.display = 'none';
-    showDirectFrame(num);
 
     var settled = false, ctrl = null, timer = null;
     try{ ctrl = new AbortController(); }catch(e){}
     function stopTimer(){ if(timer){ clearTimeout(timer); timer = null; } }
-    function finishSuccess(txt, data){
+    function finishSuccess(txt, data, lineNm){
       if(settled || mySeq !== reqSeq) return;
       settled = true; stopTimer();
       lastRawText = txt;
-      cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: '自建转发' };
+      markLine(lineNm || '主线路', true);
+      setLineSrc('本次结果来自 <b>' + (lineNm || '主线路') + '</b>');
+      showRawText(txt, lineNm || '主线路', false);
+      cache[phoneKey(num)] = { txt: stripPhone(txt, num), data: data, ts: Date.now(), src: lineNm || '主线路' };
       saveCache();
       rawAct.style.display = 'flex';
       rawPasteBox.style.display = 'none';
@@ -1361,10 +1446,13 @@
       restoreBtn();
       inputState.className = 'state ok'; inputState.textContent = '查询成功';
     }
-    function finishEmpty(txt){
+    function finishEmpty(txt, lineNm){
       if(settled || mySeq !== reqSeq) return;
       settled = true; stopTimer();
       lastRawText = txt;
+      markLine(lineNm || '主线路', true);
+      setLineSrc('该号码无消费记录 · 来源 <b>' + (lineNm || '主线路') + '</b>');
+      showRawText(txt, lineNm || '主线路', true);
       rawAct.style.display = 'flex';
       showEmpty();
       restoreBtn();
@@ -1382,6 +1470,7 @@
       rawPasteBox.style.display = 'none';
       lastRawText = '';
       if(!rawBody.querySelector('iframe.raw-frame')){ showDirectFrame(num); }
+      setLineSrc('');
       toast('自动查询失败（' + (reason || '网络异常') + '），可粘贴浮窗内容解析');
     }
 
@@ -1389,28 +1478,48 @@
       timer = setTimeout(function(){
         try{ ctrl.abort(); }catch(e){}
         fallback('请求超时');
-      }, 15000);
+      }, 24000);
     }
 
-    loadProxyUrl().then(function(base){
+    function tryPrimary(){
+      return loadProxyUrl().then(function(base){
+        if(!base) throw new Error('未取到转发地址');
+        var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
+        return fetchWithTimeout(url, 9000);
+      }).then(function(r){ return r.text; });
+    }
+    function tryBackup(){
+      return fetchWithTimeout(backupUrl(num), 13000).then(function(r){ return r.text; });
+    }
+    function handleText(txt, lineNm){
+      var data = parseNative(txt);
+      if(data && data.arpu){ finishSuccess(txt, data, lineNm); return true; }
+      if(data && data.empty){ finishEmpty(txt, lineNm); return true; }
+      return false;
+    }
+
+    var steps = lineMode === 'primary' ? [['主线路', tryPrimary]]
+              : lineMode === 'backup'  ? [['备用线路', tryBackup]]
+              : [['主线路', tryPrimary], ['备用线路', tryBackup]];
+    var errs = [];
+    function nextStep(i){
       if(settled || mySeq !== reqSeq) return;
-      if(!base){ fallback('未取到转发地址'); return; }
-      var url = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'phone=' + encodeURIComponent(num);
-      var opts = { cache: 'no-store' };
-      if(ctrl) opts.signal = ctrl.signal;
-      return fetch(url, opts).then(function(r){
-        if(!r.ok) throw new Error('HTTP ' + r.status);
-        return r.text();
-      }).then(function(txt){
+      if(i >= steps.length){ fallback(errs.join('；') || '网络异常'); return; }
+      var lineNm = steps[i][0], fn = steps[i][1];
+      fn().then(function(txt){
         if(settled || mySeq !== reqSeq) return;
-        var data = parseNative(txt);
-        if(data && data.arpu){ finishSuccess(txt, data); return; }
-        if(data && data.empty){ finishEmpty(txt); return; }
-        throw new Error('返回内容无法解析');
+        if(handleText(txt, lineNm)) return;
+        markLine(lineNm, false);
+        errs.push(lineNm + ' 返回内容无法解析');
+        nextStep(i + 1);
       }).catch(function(err){
-        fallback((err && err.message) || '网络异常');
+        if(settled || mySeq !== reqSeq) return;
+        markLine(lineNm, false);
+        errs.push(lineNm + ' ' + friendlyErr(err));
+        nextStep(i + 1);
       });
-    });
+    }
+    nextStep(0);
   }
 
   function showEmpty(){
@@ -1489,6 +1598,21 @@
   document.querySelectorAll('.fc-field input').forEach(function(inp){
     inp.addEventListener('input', calcForecast);
   });
+
+  /* ---------- 线路切换 ---------- */
+  document.querySelectorAll('.line-pill').forEach(function(b){
+    b.addEventListener('click', function(){
+      var v = b.getAttribute('data-line');
+      if(v === lineMode) return;
+      saveLineMode(v);
+      renderLinePills();
+      if(v === 'backup') toast('已切换到备用线路');
+      else if(v === 'primary') toast('已切换到主线路');
+      else toast('已切换到自动模式（主线路失败自动切备用）');
+    });
+  });
+  renderLinePills();
+  refreshLineDots();
 })();
 </script>
 </body>
