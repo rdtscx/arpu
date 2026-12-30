@@ -255,6 +255,24 @@
   .tier-name{font-weight:700;color:#b45309;white-space:nowrap;min-width:48px}
   .tier-name.tier-active{color:#e02e2e;font-weight:800}
   .tier-cri{color:var(--warn-ink);text-align:right}
+  .goal-body{padding:0 16px 16px}
+  .goal-sec{margin-top:14px}
+  .goal-sec:first-child{margin-top:0}
+  .goal-hd{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--ink-2);margin-bottom:8px}
+  .goal-hd span{font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:2px 8px;border-radius:10px}
+  .goal-list{display:flex;flex-direction:column;gap:8px}
+  .goal-item{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border-radius:var(--radius-sm);background:var(--accent-soft);border:1px solid #dbe6ff}
+  .goal-item .gi-ico{width:18px;height:18px;flex:none;border-radius:50%;background:#fff;display:grid;place-items:center;color:var(--accent);margin-top:1px}
+  .goal-item .gi-ico svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+  .goal-item .gi-txt{flex:1;min-width:0;font-size:13px;color:var(--ink-2);line-height:1.55}
+  .goal-item .gi-txt b{color:var(--accent);font-weight:700}
+  .goal-item .gi-note{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+  .goal-more{display:none;flex-direction:column;gap:8px}
+  .goal-more.show{display:flex;margin-top:8px}
+  .goal-toggle{width:26px;height:26px;flex:none;border-radius:50%;border:1px solid #cfe0ff;background:#fff;color:var(--accent);display:grid;place-items:center;cursor:pointer;margin-top:1px}
+  .goal-toggle svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .2s}
+  .goal-toggle.on svg{transform:rotate(180deg)}
+  .goal-empty{padding:12px;font-size:12.5px;color:var(--muted);text-align:center;background:#f7f9fd;border-radius:var(--radius-sm)}
 
   
   .empty-card{display:none;padding:34px 20px;text-align:center}
@@ -516,6 +534,27 @@
           <div class="notice" id="notice"></div>
         </div>
       </div>
+
+      <div class="card" id="goalCard" style="display:none">
+        <div class="row">
+          <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg></div>
+          <div class="txt">
+            <div class="t">目标测算</div>
+            <div class="d">按档位反推下月所需消费</div>
+          </div>
+          <div class="act"><span class="state idle" id="goal-state">—</span></div>
+        </div>
+        <div class="goal-body">
+          <div class="goal-sec">
+            <div class="goal-hd">权益回馈<span>3 个月 ARPU</span></div>
+            <div id="goal3"></div>
+          </div>
+          <div class="goal-sec">
+            <div class="goal-hd">好礼多多<span>6 个月 ARPU</span></div>
+            <div id="goal6"></div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -735,9 +774,95 @@
 
     
     drawChart(arpu);
+
+    renderGoal(arpu, fcData.avg3, fcData.avg6);
   }
 
   
+  var GOAL3 = [38, 78, 128, 238];
+  var GOAL6 = [
+    { plan: 130, tier: '全球通银卡', target: 120 },
+    { plan: 210, tier: '全球通金卡', target: 200 }
+  ];
+
+  function goalNum(v){ return String(Math.round(v * 100) / 100); }
+
+  function goalItem(html){
+    return '<div class="goal-item">'
+      + '<span class="gi-ico"><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg></span>'
+      + '<span class="gi-txt">' + html + '</span>'
+      + '</div>';
+  }
+
+  function renderGoal(arpu, avg3, avg6){
+    var card = $('goalCard'), box3 = $('goal3'), box6 = $('goal6'), st = $('goal-state');
+    var vals = [], i, k;
+    for(i=0;i<arpu.length;i++){
+      var v = Number(arpu[i] && arpu[i].arpu);
+      if(!isNaN(v)) vals.push(v);
+    }
+    var sum2 = 0, sum5 = 0;
+    for(k=0;k<2 && k<vals.length;k++) sum2 += vals[k];
+    for(k=0;k<5 && k<vals.length;k++) sum5 += vals[k];
+
+    var rows3 = [];
+    if(vals.length >= 2 && avg3 > 0){
+      for(i=0;i<GOAL3.length;i++){
+        if(!(avg3 < GOAL3[i])) continue;
+        var need3 = GOAL3[i] * 3 - sum2;
+        if(need3 < 0) need3 = 0;
+        rows3.push(goalItem('本月消费 <b>' + goalNum(need3) + '</b> 元，下月即可开 ' + GOAL3[i] + ' 元档权益回馈'
+          + '<span class="gi-note">按 3 个月 ARPU 测算 · 当前均值 ' + goalNum(avg3) + ' 元</span>'));
+      }
+    }
+
+    var rows6 = [];
+    if(vals.length >= 5 && avg6 > 0){
+      for(i=0;i<GOAL6.length;i++){
+        var g = GOAL6[i];
+        if(!(avg6 < g.target)) continue;
+        var need6 = g.target * 6 - sum5;
+        if(need6 < 0) need6 = 0;
+        rows6.push(goalItem('本月消费 <b>' + goalNum(need6) + '</b> 元，下月即可开 ' + g.plan + ' 元档好礼多多（' + g.tier + '）'
+          + '<span class="gi-note">按 6 个月 ARPU 测算 · 当前均值 ' + goalNum(avg6) + ' 元</span>'));
+      }
+    }
+
+    if(!rows3.length && !rows6.length){ card.style.display = 'none'; return; }
+    card.style.display = 'block';
+
+    if(rows3.length){
+      var more = '';
+      for(i=1;i<rows3.length;i++) more += rows3[i];
+      box3.innerHTML = '<div class="goal-list">' + rows3[0]
+        + (more ? '<div class="goal-more" id="goal3More">' + more + '</div>' : '')
+        + '</div>';
+      if(more){
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'goal-toggle';
+        btn.setAttribute('aria-label', '展开全部权益档位');
+        btn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>';
+        box3.querySelector('.goal-item').appendChild(btn);
+        btn.addEventListener('click', function(){
+          var on = $('goal3More').classList.toggle('show');
+          btn.classList.toggle('on', on);
+        });
+      }
+    } else {
+      box3.innerHTML = '<div class="goal-empty">' + (vals.length < 2 ? '有效月份不足 2 个月，暂无法测算' : '3 个月 ARPU 已达最高档') + '</div>';
+    }
+
+    if(rows6.length){
+      box6.innerHTML = '<div class="goal-list">' + rows6.join('') + '</div>';
+    } else {
+      box6.innerHTML = '<div class="goal-empty">' + (vals.length < 5 ? '有效月份不足 5 个月，暂无法测算' : '6 个月 ARPU 已达最高档') + '</div>';
+    }
+
+    st.className = 'state ok';
+    st.textContent = '可冲 ' + (rows3.length + rows6.length) + ' 档';
+  }
+
   function nextMonth(str){
     var p = String(str).split('-');
     var y = +p[0], m = +p[1];
