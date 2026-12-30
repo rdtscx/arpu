@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据读取</title>
+<style>
+  body{margin:0;padding:8px;background:#fff;color:#1b2a4a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:12px;line-height:1.5}
+  .st{font-size:11.5px;color:#7c8aa5;margin-bottom:5px}
+  .st.ok{color:#16a34a}
+  .st.err{color:#e02e2e}
+  .ph{font-size:13px;font-weight:700;letter-spacing:.5px;margin-bottom:5px}
+  .row{display:flex;justify-content:space-between;gap:8px;padding:2.5px 0;border-top:1px solid #eef1f6}
+  .row:first-of-type{border-top:0}
+  .row .k{color:#7c8aa5}
+  .row .v{font-weight:600;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div class="st" id="st">正在读取…</div>
+<div id="bd"></div>
+<script>
+(function(){
+  var GW = 'https://arpu.151365.cc/api/query?url=';
+  var phone = (new URLSearchParams(location.search)).get('phone') || '';
+  var st = document.getElementById('st');
+  var bd = document.getElementById('bd');
+
+  function apiUrl(n){
+    return 'https://ysmapp.bj.10086.cn/app/channel-web/busiCore/customerValidateAndConsumption.action'
+      + '?submitPhoneNO=' + encodeURIComponent(n)
+      + '&submitWarePackageId=A1000529&submitChannel=app_share&submitCode=WWFSX001570&submitEmpCode=WWFSX001570&nbc=ddf05d72a82e5df6698124e53faf3fb9';
+  }
+  function localMonth(){
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
+  }
+  function prevMonth(str){
+    var p = String(str).split('-');
+    var y = +p[0], m = +p[1] - 1;
+    if(m < 1){ m = 12; y -= 1; }
+    return y + '-' + (m < 10 ? '0' + m : '' + m);
+  }
+  function parseNative(txt){
+    var s = String(txt || '');
+    var i = s.indexOf('{'), j = s.lastIndexOf('}');
+    if(i < 0 || j <= i) return null;
+    var res;
+    try{ res = JSON.parse(s.slice(i, j + 1)); }catch(e){ return null; }
+    if(typeof res.errorCode !== 'string') return null;
+    if(!res.entity) return { empty: true };
+    var entity;
+    try{ entity = typeof res.entity === 'string' ? JSON.parse(res.entity) : res.entity; }catch(e){ return null; }
+    var phoneNo = entity.phone_no ? String(entity.phone_no) : '';
+    var vals = [], cur = prevMonth(localMonth());
+    for(var k = 1; k <= 6; k++){
+      var v = entity['arpu_' + k];
+      if(v === undefined || v === null || v === '') continue;
+      var n = Number(v);
+      if(isNaN(n)) continue;
+      vals.push({ month: cur, arpu: n });
+      cur = prevMonth(cur);
+    }
+    if(!vals.length) return { empty: true, phone: phoneNo };
+    var avg3 = Number(entity.arpu_avg);
+    if(!(avg3 > 0)) avg3 = vals.length >= 3 ? (vals[0].arpu + vals[1].arpu + vals[2].arpu) / 3 : null;
+    var avg6 = Number(entity.arpu_avg6);
+    if(!(avg6 > 0)) avg6 = null;
+    return { arpu: vals, avg_3: avg3, avg_6: avg6, phone: phoneNo };
+  }
+
+  function reply(data, raw, msg){
+    try{
+      parent.postMessage({ type: 'arpu-query', phone: phone, data: data, raw: raw, msg: msg || '' }, location.origin);
+    }catch(e){}
+  }
+
+  function show(data){
+    if(data && data.arpu){
+      st.className = 'st ok';
+      st.textContent = '读取成功，已同步到页面';
+      var h = '<div class="ph">' + (data.phone || phone) + '</div>';
+      for(var i = 0; i < data.arpu.length; i++){
+        h += '<div class="row"><span class="k">' + data.arpu[i].month + '</span><span class="v">¥' + data.arpu[i].arpu.toFixed(2) + '</span></div>';
+      }
+      if(data.avg_3) h += '<div class="row"><span class="k">近三月均值</span><span class="v">¥' + Number(data.avg_3).toFixed(2) + '</span></div>';
+      bd.innerHTML = h;
+    } else if(data && data.empty){
+      st.className = 'st err';
+      st.textContent = '该号码暂无可查询的消费记录';
+      bd.innerHTML = '<div class="ph">' + (data.phone || phone) + '</div>';
+    } else {
+      st.className = 'st err';
+      st.textContent = '读取失败';
+    }
+  }
+
+  if(!/^1\d{10}$/.test(phone)){
+    st.className = 'st err';
+    st.textContent = '号码无效';
+    reply(null, '', '号码无效');
+    return;
+  }
+
+  var ctrl = null, timer = null;
+  try{ ctrl = new AbortController(); }catch(e){}
+
+  var opts = { cache: 'no-store' };
+  if(ctrl) opts.signal = ctrl.signal;
+
+  fetch(GW + encodeURIComponent(apiUrl(phone)), opts).then(function(r){
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    return r.text();
+  }).then(function(txt){
+    clearTimeout(timer);
+    var data = parseNative(txt);
+    show(data);
+    reply(data, txt, data ? '' : '返回内容无法解析');
+  }).catch(function(err){
+    clearTimeout(timer);
+    st.className = 'st err';
+    st.textContent = '读取失败：' + ((err && err.message) || '网络异常');
+    reply(null, '', (err && err.message) || '网络异常');
+  });
+
+  timer = setTimeout(function(){
+    try{ if(ctrl) ctrl.abort(); }catch(e){}
+    st.className = 'st err';
+    st.textContent = '读取超时';
+    reply(null, '', '读取超时');
+  }, 12000);
+})();
+</script>
+</body>
+</html>
