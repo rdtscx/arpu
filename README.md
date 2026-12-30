@@ -20,20 +20,6 @@ ysmapp.bj.10086.cn   （ACAO 固定为自己的域名、OPTIONS 403，浏览器�
 代理存在的唯一原因：上游 `Access-Control-Allow-Origin` 是 `https://ysmapp.bj.10086.cn`，
 且 `OPTIONS` 返回 403。
 
-## 两条线路（后台自动切换，页面无开关）
-
-| 线路 | 走法 | 依赖 |
-|---|---|---|
-| 主线路 | 页面 → `current.json` 取隧道地址 → cloudflare quick tunnel → VPS `proxy.py` → 上游 | 隧道 + VPS 都活着 |
-| 备用线路 | 页面 → `https://arpu.151365.cc/api/query?url=<上游完整URL>` | 备用站在线（自有独立实现，非本站代理） |
-
-- 备用站返回的就是上游原始 JSON，响应头带 `access-control-allow-origin: *`，
-  本站直接跨域调用，解析与主线路共用同一个 `parseNative`。
-- 顺序：主线路 → 备用线路，两条都失败才降级到「粘贴接口返回内容解析」。页面上没有任何线路开关。
-- 进页面时后台并行探测两条线路（主线路打 `?ping=1`，备用线路打空参数接口，返回 400 即在线、不打上游），
-  主线路已知不通时直接走备用，不再白等超时。
-- 「接口原始数据」浮窗的「来源」会标出本次数据来自主线路还是备用线路。
-
 ## 后端部署（在 VPS 上，一次性）
 
 | 组件 | 路径 | 说明 |
@@ -46,8 +32,8 @@ ysmapp.bj.10086.cn   （ACAO 固定为自己的域名、OPTIONS 403，浏览器�
 四个单元均 `systemctl enable`，**开机自动运行**；`arpu-tunnel` 设了 `StartLimitIntervalSec=0`，
 不会因为反复重试被 systemd 熔断。
 
-前端不写死隧道地址：`current.json`（同源优先，再回退 GitHub API 读仓库里的同一文件）取地址，
-取不到或查询失败就交给备用线路 `arpu.151365.cc`，两条线路都失败才降级到「粘贴接口返回内容解析」。
+前端不写死地址：每次查询先读同源 `current.json`，再回退到 localStorage 里上次成功的地址，
+都不行就重新拉一次配置再试，三次都失败才报错。
 
 ### 重启后会发生什么（2026-11-20 实测）
 
@@ -96,8 +82,6 @@ quick tunnel 的域名重启后会变，所以不要把它当成固定域名写�
 | 浏览器报 CORS | 代理只放行 `https://rdtscx.github.io`；换了站点域名要改 `proxy.py` 的 `ALLOWED_ORIGINS` |
 | 显示「无记录」 | 上游返回的 `entity` 里没有 `arpu_1..6`，表示该号码确实没有可查档位 |
 | 请求过于频繁 | 代理每 IP 每分钟 60 次 |
-| 主线路不通（隧道挂了 / VPS 重启中） | 页面自动走备用线路，无需操作；浮窗「来源」会显示备用线路 |
-| 备用线路也不通 | `curl -s 'https://arpu.151365.cc/api/query?url='` 应返回 400 `缺少 url 参数`，返回 5xx/超时说明备用站异常 |
 
 ## 备注
 
