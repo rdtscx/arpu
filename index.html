@@ -358,6 +358,7 @@
   .raw-float .raw-paste-box{display:none;flex:none;margin:2px 9px 4px;height:64px;padding:6px 8px;border:1px solid rgba(47,107,255,.35);border-radius:8px;background:#fff;color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;line-height:1.4;resize:none}
   .raw-float iframe.raw-frame{display:block;width:100%;height:150px;border:0;border-radius:8px;background:#fff}
   .raw-float.collapsed .raw-bd{display:none}
+  .raw-float.collapsed>*:not(.raw-hd){display:none!important}
 
   
   @media (min-width:768px){
@@ -526,7 +527,7 @@
   <span>仅供个人消费查询参考 · 页面由静态 HTML 驱动</span>
 </div>
 
-<div class="raw-float" id="rawFloat">
+<div class="raw-float collapsed" id="rawFloat">
   <div class="raw-hd" id="rawHead">
     <span class="dot"></span>
     <span>接口原始数据</span>
@@ -1264,7 +1265,7 @@
     });
     rawBody.appendChild(fr);
     rawState.textContent = '直连中';
-    rawFloat.classList.remove('ok', 'err', 'collapsed');
+    rawFloat.classList.remove('ok', 'err');
     rawSource('原始接口 · 直连');
   }
 
