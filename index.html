@@ -1195,6 +1195,7 @@
   var BACKUP_HOST = 'https://arpu.151365.cc';
   var BACKUP_QUERY = BACKUP_HOST + '/api/query?url=';
   var lineMode = 'auto';
+  var lineProbe = { primary: null, backup: null };   // null 未知 / true 可用 / false 不可用
   try{
     var lm = localStorage.getItem(LINE_KEY);
     if(lm === 'primary' || lm === 'backup' || lm === 'auto') lineMode = lm;
@@ -1214,8 +1215,8 @@
   }
   function markLine(name, ok){
     var st = ok ? 'ok' : 'bad';
-    if(name === '主线路') setDot('dotPrimary', st);
-    if(name === '备用线路') setDot('dotBackup', st);
+    if(name === '主线路'){ setDot('dotPrimary', st); lineProbe.primary = ok; }
+    if(name === '备用线路'){ setDot('dotBackup', st); lineProbe.backup = ok; }
     if(ok) setDot('dotAuto', 'ok');
   }
   function setLineSrc(text){
@@ -1228,21 +1229,35 @@
 
   // 轻量探测：备用站对缺少 url 参数返回 400，说明接口在线且不需要打上游
   function probeBackup(){
-    return fetchWithTimeout(BACKUP_QUERY, 6000).then(function(){ return true; })
+    return fetchWithTimeout(BACKUP_QUERY, 6000).then(function(){
+      lineProbe.backup = true; return true;
+    })
       .catch(function(e){
         var m = String((e && e.message) || '');
-        return m.indexOf('400') >= 0;
+        var ok = m.indexOf('400') >= 0;
+        lineProbe.backup = ok;
+        return ok;
       });
   }
   function probePrimary(){
     return loadProxyUrl().then(function(base){
-      if(!base) return false;
+      if(!base){ lineProbe.primary = false; return false; }
       return fetchWithTimeout(base + (base.indexOf('?') >= 0 ? '&' : '?') + 'ping=1', 5000)
         .then(function(r){
-          try{ var j = JSON.parse(r.text); return !!(j && j.ok); }catch(e){ return true; }
+          try{ var j = JSON.parse(r.text); lineProbe.primary = !!(j && j.ok); }catch(e){ lineProbe.primary = true; }
+          return lineProbe.primary;
         })
-        .catch(function(){ return false; });
-    }).catch(function(){ return false; });
+        .catch(function(){ lineProbe.primary = false; return false; });
+    }).catch(function(){ lineProbe.primary = false; return false; });
+  }
+
+  // 自动模式排序：已知主线路不通且备用可用时直接用备用，省掉主线路的等待
+  function decideOrder(){
+    if(lineMode === 'backup') return Promise.resolve('backup');
+    if(lineMode === 'primary') return Promise.resolve('primary');
+    if(lineProbe.primary === true) return Promise.resolve('primary');
+    if(lineProbe.primary === false && lineProbe.backup === true) return Promise.resolve('backup');
+    return probeBackup().then(function(ok){ return ok ? 'backup' : 'primary'; });
   }
   function refreshLineDots(){
     setDot('dotPrimary', 'wait'); setDot('dotBackup', 'wait'); setDot('dotAuto', 'wait');
@@ -1498,11 +1513,8 @@
       return false;
     }
 
-    var steps = lineMode === 'primary' ? [['主线路', tryPrimary]]
-              : lineMode === 'backup'  ? [['备用线路', tryBackup]]
-              : [['主线路', tryPrimary], ['备用线路', tryBackup]];
     var errs = [];
-    function nextStep(i){
+    function nextStep(steps, i){
       if(settled || mySeq !== reqSeq) return;
       if(i >= steps.length){ fallback(errs.join('；') || '网络异常'); return; }
       var lineNm = steps[i][0], fn = steps[i][1];
@@ -1511,15 +1523,24 @@
         if(handleText(txt, lineNm)) return;
         markLine(lineNm, false);
         errs.push(lineNm + ' 返回内容无法解析');
-        nextStep(i + 1);
+        nextStep(steps, i + 1);
       }).catch(function(err){
         if(settled || mySeq !== reqSeq) return;
         markLine(lineNm, false);
         errs.push(lineNm + ' ' + friendlyErr(err));
-        nextStep(i + 1);
+        nextStep(steps, i + 1);
       });
     }
-    nextStep(0);
+    decideOrder().then(function(first){
+      if(settled || mySeq !== reqSeq) return;
+      var steps;
+      if(lineMode === 'primary') steps = [['主线路', tryPrimary]];
+      else if(lineMode === 'backup') steps = [['备用线路', tryBackup]];
+      else steps = first === 'backup'
+        ? [['备用线路', tryBackup], ['主线路', tryPrimary]]
+        : [['主线路', tryPrimary], ['备用线路', tryBackup]];
+      nextStep(steps, 0);
+    });
   }
 
   function showEmpty(){
